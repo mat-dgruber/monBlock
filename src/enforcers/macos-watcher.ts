@@ -49,7 +49,8 @@ export interface ActiveTabSnapshot {
 /** Contrato injetável de inspeção e redirecionamento de abas para desacoplamento e testes. */
 export interface BrowserTabAdapter {
   getActiveTab(): Promise<ActiveTabSnapshot | null>;
-  redirectActiveTab(browser: string, targetUrl: string): Promise<boolean | void>;
+  /** `'same-tab'` = a página de bloqueio substituiu a própria aba (Windows A1); `true` = aba nova. */
+  redirectActiveTab(browser: string, targetUrl: string, opts?: { allowNewTab?: boolean }): Promise<boolean | 'same-tab' | void>;
   /**
    * O navegador é o padrão do sistema (onde a página de bloqueio abre)? `null` = desconhecido. Só no Windows,
    * onde o redirecionamento abre uma aba nova pelo navegador padrão (W11a).

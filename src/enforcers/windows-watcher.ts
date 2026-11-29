@@ -51,8 +51,16 @@ export type SupportedWindowsBrowser = (typeof SUPPORTED_WINDOWS_BROWSERS)[number
 
 /** Fonte do processo e do título em primeiro plano (o `ForegroundHelper` do W8). */
 export interface ForegroundSource {
-  probe(): Promise<{ proc: string; title: string } | null>;
+  probe(): Promise<{ proc: string; title: string; hwnd?: string; url?: string } | null>;
+  /** Página de bloqueio na mesma aba (A1); ausente = só aba nova. */
+  navigate?(hwnd: string, url: string): Promise<{ ok: boolean; why?: string }>;
 }
+
+/** Navegadores em que a barra aceita `SetValue` por UIA (S2): a página de bloqueio vai na mesma aba. */
+export const SAME_TAB_BROWSERS: ReadonlySet<string> = new Set(['chrome', 'msedge', 'brave']);
+
+/** Recusas do `navigate` que não melhoram tentando de novo: vai direto para a aba nova. */
+const PERMANENT_NAVIGATE_REFUSALS: ReadonlySet<string> = new Set(['no-uia', 'browser', 'unavailable', 'invalid']);
 
 export interface WindowsTabAdapterOptions {
   helper: ForegroundSource;
@@ -61,6 +69,8 @@ export interface WindowsTabAdapterOptions {
   /** Navegador padrão (nome do processo sem `.exe`, ex.: `dia`); `null` = desconhecido. */
   defaultBrowser?: () => string | null;
   now?: () => number;
+  /** Interruptor do A1: página de bloqueio na mesma aba quando possível. Padrão ligado; false = só aba nova. */
+  sameTab?: boolean;
 }
 
 /** Executa `reg.exe` com os argumentos e devolve a saída (lança em erro). */
@@ -123,12 +133,18 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
   private readonly defaultBrowser?: () => string | null;
   private readonly now: () => number;
   private cachedDefault: { value: string | null; atMs: number } | null = null;
+  private readonly sameTab: boolean;
+  /** Janela do último probe: o `navigate` só age nela (o helper confere de novo). */
+  private lastHwnd: string | null = null;
+  /** Recusas passageiras seguidas do `navigate`; na 3ª, cai na aba nova. */
+  private transientFailures = 0;
 
   constructor(options: WindowsTabAdapterOptions) {
     this.helper = options.helper;
     this.openExternal = options.openExternal;
     this.defaultBrowser = options.defaultBrowser;
     this.now = options.now ?? Date.now;
+    this.sameTab = options.sameTab ?? true;
   }
 
   /** Compara com o navegador padrão, relido a cada 60 s (a pessoa pode trocar o padrão). */
@@ -145,18 +161,38 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
   async getActiveTab(): Promise<ActiveTabSnapshot | null> {
     const probe = await this.helper.probe();
     if (!probe) return null;
+    this.lastHwnd = probe.hwnd ?? null;
     const proc = probe.proc.toLowerCase().replace(/.exe$/, '');
     if (!SUPPORTED_WINDOWS_BROWSERS.includes(proc as SupportedWindowsBrowser)) return null;
-    // Sem UI Automation (W11b) não há URL: a avaliação é pelo título.
-    return { browser: proc, url: '', title: probe.title };
+    // URL lida por UI Automation (A1) quando há; sem ela, a avaliação é pelo título.
+    return { browser: proc, url: probe.url ?? '', title: probe.title };
   }
 
-  async redirectActiveTab(browser: string, targetUrl: string): Promise<boolean> {
+  /** `opts.allowNewTab=false` (limite atingido): só a mesma aba; sem ela, não abre aba nova. */
+  async redirectActiveTab(browser: string, targetUrl: string, opts: { allowNewTab?: boolean } = {}): Promise<boolean | 'same-tab'> {
     if (!SUPPORTED_WINDOWS_BROWSERS.includes(browser as SupportedWindowsBrowser)) return false;
     if (!targetUrl.startsWith(BLOCKED_PAGE_PREFIX)) {
       throw new Error('URL de redirecionamento inválida: permitido apenas 127.0.0.1:49152/blocked.');
     }
-    if (!this.openExternal) return false;
+    // A1: mesma aba onde a barra aceita SetValue. Recusa passageira (a pessoa acabou de digitar, foco mudou,
+    // barra ainda não montada, navegação não confirmada) não abre aba nova: o próximo ciclo (1,5 s) tenta a
+    // mesma aba de novo. Teste real no Brave: a aba nova ia para o navegador padrão (Dia), fora da vista.
+    // Na 3ª recusa seguida, ou em recusa definitiva, cai na aba nova.
+    const key = browser.toLowerCase().replace(/\.exe$/, '');
+    if (this.sameTab && this.helper.navigate && this.lastHwnd && SAME_TAB_BROWSERS.has(key)) {
+      const res = await this.helper.navigate(this.lastHwnd, targetUrl);
+      if (res.ok) {
+        this.transientFailures = 0;
+        return 'same-tab';
+      }
+      console.error(`[monBlock] Mesma aba recusada (${key}): ${res.why ?? 'sem motivo'}.`);
+      if (!PERMANENT_NAVIGATE_REFUSALS.has(res.why ?? '') && this.transientFailures < 2) {
+        this.transientFailures += 1;
+        return false;
+      }
+    }
+    this.transientFailures = 0;
+    if (opts.allowNewTab === false || !this.openExternal) return false;
     try {
       await this.openExternal(targetUrl);
       return true;
@@ -197,8 +233,10 @@ export class WindowsBrowserWatcher {
   private readonly redirectCooldownMs: number;
   private readonly maxRedirectsPerWindow: number;
   private readonly redirectWindowMs: number;
-  /** Horários dos redirecionamentos feitos, por regra (o último é o do cooldown). */
-  private readonly redirectHistory = new Map<string, number[]>();
+  /** Último redirecionamento por regra (mesma aba ou aba nova): base do cooldown. */
+  private readonly lastRedirectAt = new Map<string, number>();
+  /** Horários das abas **novas** abertas por regra: base do limite por minuto. */
+  private readonly newTabHistory = new Map<string, number[]>();
 
   constructor(options: WindowsBrowserWatcherOptions) {
     this.adapter = options.adapter;
@@ -374,17 +412,24 @@ export class WindowsBrowserWatcher {
    * No navegador padrão a página sempre abre ali mesmo; limitar deixava a aba bloqueada à vista por até
    * 1 minuto depois de a pessoa fechar a página 3 vezes (teste real no Dia, 2026-11-29). Padrão
    * desconhecido também fica sem limite: abas extras são melhores que conteúdo bloqueado à vista.
+   * O limite só conta **abas novas**: a troca na mesma aba (A1) não abre aba nenhuma, e contá-la segurava a
+   * 4ª abertura do minuto no Brave na página de erro do navegador (teste real, 2026-11-29). No limite, ainda
+   * tenta a mesma aba; só não abre aba nova.
    */
   private async redirectOnce(key: string, browser: string, url: string, nowMs: number): Promise<void> {
-    const recent = (this.redirectHistory.get(key) ?? []).filter((t) => nowMs - t < this.redirectWindowMs);
-    const last = recent[recent.length - 1];
+    const last = this.lastRedirectAt.get(key);
     if (last !== undefined && nowMs - last < this.redirectCooldownMs) return;
+    const recentNewTabs = (this.newTabHistory.get(key) ?? []).filter((t) => nowMs - t < this.redirectWindowMs);
     const otherBrowser = this.adapter.isDefaultBrowser?.(browser) === false;
-    if (otherBrowser && recent.length >= this.maxRedirectsPerWindow) return;
-    // Só conta se abriu de fato: se o openExternal falhar, o próximo ciclo tenta de novo.
-    const opened = await this.adapter.redirectActiveTab(browser, url);
-    if (opened === false) return;
-    if (this.redirectHistory.size > 200) this.redirectHistory.clear();
-    this.redirectHistory.set(key, [...recent, nowMs]);
+    const allowNewTab = !(otherBrowser && recentNewTabs.length >= this.maxRedirectsPerWindow);
+    // Só conta se redirecionou de fato: se falhar, o próximo ciclo tenta de novo.
+    const result = await this.adapter.redirectActiveTab(browser, url, { allowNewTab });
+    if (result === false || result === undefined) return;
+    if (this.lastRedirectAt.size > 200) {
+      this.lastRedirectAt.clear();
+      this.newTabHistory.clear();
+    }
+    this.lastRedirectAt.set(key, nowMs);
+    if (result !== 'same-tab') this.newTabHistory.set(key, [...recentNewTabs, nowMs]);
   }
 }

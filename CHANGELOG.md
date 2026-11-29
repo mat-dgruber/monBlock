@@ -5,6 +5,15 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+### Adicionado
+- Windows, Camada 3 (ADR-0018):
+  - **URL real:** a vigia de abas lê a URL da aba ativa por UI Automation em Chrome, Edge, Brave e Dia, e pega sites bloqueados mesmo quando o domínio não aparece no título. A URL fica só em memória, nunca em log.
+  - **Mesma aba:** no Chrome, no Edge e no Brave, a página de bloqueio substitui o site na própria aba (`SetValue` na barra de endereço + um Enter, só se todas as travas passarem: mesma janela, foco na barra com a URL, sem digitação nos últimos 300 ms). No Dia e em recusa definitiva, abre em aba nova como antes.
+
+### Corrigido
+- Windows, Camada 3:
+  - o limite de 3 redirecionamentos por minuto conta só abas novas (a troca na mesma aba não abre aba);
+  - recusa passageira da mesma aba (a pessoa acabou de digitar) tenta de novo no próximo ciclo, em vez de abrir uma aba no navegador padrão fora da vista.
 
 ## [0.11.0] - 2026-11-29
 ### Adicionado
