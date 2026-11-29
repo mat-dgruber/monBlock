@@ -36,6 +36,7 @@ import type {
   TemporaryGrant,
   TripleStateStore,
 } from '../storage/state-store.js';
+import { VaultUnavailableError } from '../storage/state-store.js';
 
 // MARK: - Contratos de Erro RFC 9457 (Problem Details) e Comandos IPC
 
@@ -52,6 +53,8 @@ export interface ProblemDetailsResponse {
 export interface PublicSanitizedState {
   version: number;
   paired: boolean;
+  /** Cofres com falha de E/S: o daemon protege com o último estado bom em memória e não grava (B3). */
+  degraded?: boolean;
   rules: ProtectionRuleset;
   cooldown: CooldownState;
   temporaryGrants: TemporaryGrant[];
@@ -397,6 +400,13 @@ export class MonBlockDaemon {
   private readonly enforcer: PlatformEnforcer;
   private readonly clock: TrustedClock;
   private clockRestored = false;
+  /** B3: último estado lido ou gravado com sucesso nesta execução (base do modo somente-leitura). */
+  private lastGoodState: MonBlockPersistentState | null = null;
+  /** B3: cofres com falha de E/S na última leitura; nada é gravado enquanto valer. */
+  private degraded = false;
+  private lastVaultErrorLogMs = -Infinity;
+  /** B3: rate limit (RN-DAEMON-09) em memória, que continua valendo no somente-leitura. */
+  private memAuth = { failures: 0, lockedUntilMs: 0 };
   private readonly telegramClient?: TelegramPartnerClient;
   private readonly telegramTransport?: TelegramTransportAdapter;
   private readonly onUninstalled?: () => void;
@@ -430,6 +440,7 @@ export class MonBlockDaemon {
     return {
       version: state.version,
       paired: state.paired,
+      ...(this.degraded ? { degraded: true } : {}),
       rules: structuredClone(state.rules),
       cooldown: { ...state.cooldown },
       temporaryGrants: state.temporaryGrants.map((g) => ({ ...g })),
@@ -537,11 +548,21 @@ export class MonBlockDaemon {
 
   private markCleanShutdown(): void {
     const { state } = this.loadState();
+    if (this.degraded) return;
     this.save({ ...state, cleanShutdown: true });
   }
 
   private async runTick(): Promise<{ drift: string[] }> {
     const { state } = this.loadState();
+    if (this.degraded) {
+      // B3: cofres com falha de E/S. Protege com o último estado bom (já unido ao fail-closed pelo
+      // loadState) e não grava nada: nem heartbeat, nem relógio, nem alertas marcados.
+      const now = this.clock.nowForExpiry();
+      const grants = state.temporaryGrants.filter((g) => g.expiresAtMs > now);
+      const drift = this.enforcer.verifyApplied?.(state.rules, grants) ?? [];
+      await this.enforcer.applyWebRules(state.rules, grants);
+      return { drift };
+    }
     const chatId = state.partnerCredentials?.telegramChatId;
     const telegram = chatId ? this.telegramFor(chatId, state.telegramBot?.token) : undefined;
     if (telegram && this.clock.trustedNow() - this.lastPingMs >= 10 * 60_000) {
@@ -587,7 +608,9 @@ export class MonBlockDaemon {
 
   /** Persiste o estado junto com o snapshot do relógio confiável. */
   private save(state: MonBlockPersistentState): void {
+    if (this.degraded) throw new VaultUnavailableError();
     this.store.save({ ...state, clock: this.clock.snapshot() });
+    this.lastGoodState = state;
   }
 
   /**
@@ -609,7 +632,8 @@ export class MonBlockDaemon {
     const hasCredential = carriesPartnerCredential(cmd);
     if (hasCredential) {
       const { state } = this.loadState();
-      if ((state.authLockedUntilMs ?? 0) > this.clock.trustedNow()) {
+      const lockedUntil = Math.max(state.authLockedUntilMs ?? 0, this.memAuth.lockedUntilMs);
+      if (lockedUntil > this.clock.trustedNow()) {
         return buildProblem(
           429,
           'Muitas Tentativas (RN-DAEMON-09)',
@@ -618,7 +642,18 @@ export class MonBlockDaemon {
         );
       }
     }
-    const response = await this.runCommand(cmd);
+    let response: DaemonResponse;
+    try {
+      response = await this.runCommand(cmd);
+    } catch (err) {
+      if (!(err instanceof VaultUnavailableError)) throw err;
+      response = buildProblem(
+        503,
+        'Proteção em Modo de Segurança',
+        'Os cofres do monBlock estão temporariamente ilegíveis; nada foi alterado. Tente de novo em instantes.',
+        '/ipc/monblockd/vault'
+      );
+    }
     if (hasCredential) this.recordAuthAttempt(response.status === 403);
     return response;
   }
@@ -926,6 +961,20 @@ export class MonBlockDaemon {
   /** Carrega e reconcilia os cofres; na primeira leitura, retoma o relógio persistido. */
   private loadState(): ReturnType<TripleStateStore['loadAndReconcile']> {
     const reconciled = this.store.loadAndReconcile();
+    if (reconciled.ioError) {
+      // B3: não marca o relógio como restaurado, não migra, não grava. Usa o último estado bom desta
+      // execução (ou o que foi lido) unido ao fail-closed (adult + lockIncognito).
+      this.degraded = true;
+      if (Date.now() - this.lastVaultErrorLogMs >= 10 * 60_000) {
+        console.error(JSON.stringify({ level: 'error', event: 'vault.io_error', at: new Date().toISOString() }));
+        this.lastVaultErrorLogMs = Date.now();
+      }
+      const base = this.lastGoodState ?? reconciled.state;
+      const categories = base.rules.enabledCategories.includes('adult') ? base.rules.enabledCategories : ['adult', ...base.rules.enabledCategories];
+      reconciled.state = { ...base, rules: { ...base.rules, enabledCategories: categories, lockIncognito: true } };
+      return reconciled;
+    }
+    this.degraded = false;
     if (!this.clockRestored) {
       if (reconciled.state.clock) this.clock.restore(reconciled.state.clock);
       this.clockRestored = true;
@@ -936,12 +985,23 @@ export class MonBlockDaemon {
         this.save(reconciled.state);
       }
     }
+    this.lastGoodState = reconciled.state;
     return reconciled;
   }
 
   /** RN-DAEMON-09: após 5 falhas, espera `min(2^(n-5) min, 24 h)` no tempo confiável. */
   private recordAuthAttempt(failed: boolean): void {
-    const { state } = this.store.loadAndReconcile();
+    // Contador em memória sempre (vale também no somente-leitura, B3); o persistido segue quando dá.
+    if (failed) {
+      this.memAuth.failures += 1;
+      if (this.memAuth.failures >= 5) {
+        this.memAuth.lockedUntilMs = this.clock.trustedNow() + Math.min(2 ** (this.memAuth.failures - 5) * 60_000, 24 * 3600_000);
+      }
+    } else {
+      this.memAuth = { failures: 0, lockedUntilMs: 0 };
+    }
+    const { state } = this.loadState();
+    if (this.degraded) return;
     if (failed) {
       const failures = (state.authFailures ?? 0) + 1;
       const lockedUntil =
