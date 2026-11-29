@@ -8,6 +8,7 @@
 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { systemExe } from './windows-system-exe.js';
 import {
   evaluateUrlAndTitle,
   sanitizeAndNormalizeUrl,
@@ -77,7 +78,7 @@ export interface WindowsTabAdapterOptions {
 export type RegQuery = (args: string[]) => string;
 
 const defaultRegQuery: RegQuery = (args) =>
-  execFileSync('reg', args, { encoding: 'utf8', timeout: 3_000, windowsHide: true });
+  execFileSync(systemExe('reg'), args, { encoding: 'utf8', timeout: 3_000, windowsHide: true });
 
 /**
  * Navegador padrão do usuário para `https`: o ProgId em `UserChoice` e o executável do comando de abertura
