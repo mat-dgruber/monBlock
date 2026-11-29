@@ -5,6 +5,8 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+
+## [0.11.0] - 2026-11-29
 ### Adicionado
 - DNS família nos navegadores (ADR-0017): com a categoria Adulto ativa, Chrome, Edge, Brave, Chromium, Vivaldi, Dia, Arc e Firefox usam DNS-over-HTTPS `secure` travado na Cloudflare for Families. Sites adultos fora das listas (caso real: `porndos.com`) deixam de carregar. Desligar a categoria (pelo Ajudante) volta o DoH para `off` e remove o template. No Windows, o drift acusa o valor que sobrar.
 - Categoria Adulto: palavras-chave explícitas em inglês (`porn`, `pornstar`, `blowjob`, `cumshot`, `creampie`, `milf` e plurais), validadas por um corpus de títulos com 0 falso positivo.
