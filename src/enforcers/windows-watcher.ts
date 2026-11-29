@@ -163,7 +163,8 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
     return { browser: proc, url: probe.url ?? '', title: probe.title };
   }
 
-  async redirectActiveTab(browser: string, targetUrl: string): Promise<boolean> {
+  /** `opts.allowNewTab=false` (limite atingido): só a mesma aba; sem ela, não abre aba nova. */
+  async redirectActiveTab(browser: string, targetUrl: string, opts: { allowNewTab?: boolean } = {}): Promise<boolean | 'same-tab'> {
     if (!SUPPORTED_WINDOWS_BROWSERS.includes(browser as SupportedWindowsBrowser)) return false;
     if (!targetUrl.startsWith(BLOCKED_PAGE_PREFIX)) {
       throw new Error('URL de redirecionamento inválida: permitido apenas 127.0.0.1:49152/blocked.');
@@ -172,10 +173,10 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
     const key = browser.toLowerCase().replace(/\.exe$/, '');
     if (this.sameTab && this.helper.navigate && this.lastHwnd && SAME_TAB_BROWSERS.has(key)) {
       const res = await this.helper.navigate(this.lastHwnd, targetUrl);
-      if (res.ok) return true;
-      console.error(`[monBlock] Mesma aba recusada (${key}): ${res.why ?? 'sem motivo'}; abrindo aba nova.`);
+      if (res.ok) return 'same-tab';
+      console.error(`[monBlock] Mesma aba recusada (${key}): ${res.why ?? 'sem motivo'}.`);
     }
-    if (!this.openExternal) return false;
+    if (opts.allowNewTab === false || !this.openExternal) return false;
     try {
       await this.openExternal(targetUrl);
       return true;
@@ -216,8 +217,10 @@ export class WindowsBrowserWatcher {
   private readonly redirectCooldownMs: number;
   private readonly maxRedirectsPerWindow: number;
   private readonly redirectWindowMs: number;
-  /** Horários dos redirecionamentos feitos, por regra (o último é o do cooldown). */
-  private readonly redirectHistory = new Map<string, number[]>();
+  /** Último redirecionamento por regra (mesma aba ou aba nova): base do cooldown. */
+  private readonly lastRedirectAt = new Map<string, number>();
+  /** Horários das abas **novas** abertas por regra: base do limite por minuto. */
+  private readonly newTabHistory = new Map<string, number[]>();
 
   constructor(options: WindowsBrowserWatcherOptions) {
     this.adapter = options.adapter;
@@ -393,17 +396,24 @@ export class WindowsBrowserWatcher {
    * No navegador padrão a página sempre abre ali mesmo; limitar deixava a aba bloqueada à vista por até
    * 1 minuto depois de a pessoa fechar a página 3 vezes (teste real no Dia, 2026-11-29). Padrão
    * desconhecido também fica sem limite: abas extras são melhores que conteúdo bloqueado à vista.
+   * O limite só conta **abas novas**: a troca na mesma aba (A1) não abre aba nenhuma, e contá-la segurava a
+   * 4ª abertura do minuto no Brave na página de erro do navegador (teste real, 2026-11-29). No limite, ainda
+   * tenta a mesma aba; só não abre aba nova.
    */
   private async redirectOnce(key: string, browser: string, url: string, nowMs: number): Promise<void> {
-    const recent = (this.redirectHistory.get(key) ?? []).filter((t) => nowMs - t < this.redirectWindowMs);
-    const last = recent[recent.length - 1];
+    const last = this.lastRedirectAt.get(key);
     if (last !== undefined && nowMs - last < this.redirectCooldownMs) return;
+    const recentNewTabs = (this.newTabHistory.get(key) ?? []).filter((t) => nowMs - t < this.redirectWindowMs);
     const otherBrowser = this.adapter.isDefaultBrowser?.(browser) === false;
-    if (otherBrowser && recent.length >= this.maxRedirectsPerWindow) return;
-    // Só conta se abriu de fato: se o openExternal falhar, o próximo ciclo tenta de novo.
-    const opened = await this.adapter.redirectActiveTab(browser, url);
-    if (opened === false) return;
-    if (this.redirectHistory.size > 200) this.redirectHistory.clear();
-    this.redirectHistory.set(key, [...recent, nowMs]);
+    const allowNewTab = !(otherBrowser && recentNewTabs.length >= this.maxRedirectsPerWindow);
+    // Só conta se redirecionou de fato: se falhar, o próximo ciclo tenta de novo.
+    const result = await this.adapter.redirectActiveTab(browser, url, { allowNewTab });
+    if (result === false || result === undefined) return;
+    if (this.lastRedirectAt.size > 200) {
+      this.lastRedirectAt.clear();
+      this.newTabHistory.clear();
+    }
+    this.lastRedirectAt.set(key, nowMs);
+    if (result !== 'same-tab') this.newTabHistory.set(key, [...recentNewTabs, nowMs]);
   }
 }

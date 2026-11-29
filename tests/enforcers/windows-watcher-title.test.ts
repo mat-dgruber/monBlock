@@ -19,7 +19,9 @@ class Fake implements BrowserTabAdapter {
   async getActiveTab() {
     return this.tab;
   }
-  async redirectActiveTab(_b: string, url: string) {
+  /** Abre aba nova (como o `openExternal`): respeita `allowNewTab=false` do limite. */
+  async redirectActiveTab(_b: string, url: string, opts: { allowNewTab?: boolean } = {}) {
+    if (opts.allowNewTab === false) return false;
     this.redirects.push(url);
     return true;
   }

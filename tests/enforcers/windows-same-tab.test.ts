@@ -121,7 +121,7 @@ describe('WindowsBrowserTabAdapter: mesma aba (A1)', () => {
       const ok = await adapter.redirectActiveTab(proc, BLOCK_URL);
 
       // Assert
-      expect(ok).toBe(true);
+      expect(ok).toBe('same-tab');
       expect(navigate).toHaveBeenCalledWith('77', BLOCK_URL);
       expect(openExternal).not.toHaveBeenCalled();
     }
@@ -160,6 +160,36 @@ describe('WindowsBrowserTabAdapter: mesma aba (A1)', () => {
     await noHwnd.getActiveTab();
     await noHwnd.redirectActiveTab('chrome', BLOCK_URL);
     expect(b.navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Limite de redirecionamentos só conta aba nova (teste real no Brave, 2026-11-29)', () => {
+  it('Brave fora do padrão com a mesma aba funcionando: sem limite (a 4ª abertura no minuto também é bloqueada)', async () => {
+    // Arrange: o Brave não é o padrão (o Dia é), mas o navigate troca a própria aba: não há enxurrada.
+    const { src, navigate } = source({ proc: 'brave', title: 'pornhub.com - Brave', hwnd: '5', url: 'https://pornhub.com/' });
+    const openExternal = vi.fn(async () => {});
+    const adapter = new WindowsBrowserTabAdapter({ helper: src, openExternal, defaultBrowser: () => 'dia' });
+    const adult: RuleEngineState = { enabledCategories: ['adult'], blockedDomains: [], allowlistDomains: [], keywords: [], lockIncognito: false };
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act: 4 aberturas em 30 s (como no teste real: 06 s, 15 s, 24 s, 34 s).
+    for (const t of [6000, 15_000, 24_000, 34_000]) await watcher.inspectOnce(t);
+
+    // Assert
+    expect(navigate).toHaveBeenCalledTimes(4);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('quando cai na aba nova (navigate recusado) num navegador fora do padrão, o limite de 3 por minuto continua', async () => {
+    const { src } = source({ proc: 'brave', title: 'pornhub.com - Brave', hwnd: '5', url: 'https://pornhub.com/' }, { ok: false, why: 'guard' });
+    const openExternal = vi.fn(async () => {});
+    const adapter = new WindowsBrowserTabAdapter({ helper: src, openExternal, defaultBrowser: () => 'dia' });
+    const adult: RuleEngineState = { enabledCategories: ['adult'], blockedDomains: [], allowlistDomains: [], keywords: [], lockIncognito: false };
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    for (const t of [6000, 15_000, 24_000, 34_000]) await watcher.inspectOnce(t);
+
+    expect(openExternal).toHaveBeenCalledTimes(3);
   });
 });
 
