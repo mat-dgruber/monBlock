@@ -201,6 +201,14 @@
    - "reinstalar serviço" por plataforma;
    - `query-session-end` no Windows.
 
+## 2a. Alternativas para o B2 (matriz)
+
+| | A. Canal cifrado (escolhida) | B. Lean: só tirar `FILE_CREATE_PIPE_INSTANCE` da DACL | C. Cliente nativo que confere o PID do servidor na própria conexão |
+|---|---|---|---|
+| Fecha o relay | Sim (o relay só vê texto cifrado) | Sim, para usuário comum | Não (o relay é um cliente legítimo do daemon real) |
+| Viável hoje | Sim (`node:crypto`) | **Não**: o Node abre o pipe com `GENERIC_WRITE`, que inclui o mesmo bit, e o app perderia a escrita | Exige addon nativo ou helper por conexão (`GetNamedPipeServerProcessId`) |
+| Custo | Médio | Pequeno, mas quebra o app | Médio-alto e frágil |
+
 ## 3. Restrições
 
 - **Dependências:** nenhuma nova. X25519, Ed25519, HKDF e AES-GCM vêm de `node:crypto`; ACLs por `icacls` e `whoami` com caminho absoluto.
