@@ -20,7 +20,7 @@ const SECRET_COMMANDS: ReadonlySet<string> = new Set([
   'UNINSTALL_AUTHORIZED',
   'MIGRATE_LEGACY_STATE',
 ]);
-const SECRET_FIELDS = ['password', 'currentPartnerPassword', 'token', 'code', 'botToken'];
+const SECRET_FIELDS = ['password', 'currentPartnerPassword', 'partnerPassword', 'token', 'code', 'botToken'];
 
 export function carriesSecret(cmd: DaemonCommand): boolean {
   if (SECRET_COMMANDS.has(cmd.type)) return true;

@@ -244,12 +244,59 @@ export function buildProblem(
 /** Comandos que trazem credencial do Ajudante (contam para o rate limit). `PAIR_PARTNER.password` é a senha nova. */
 function carriesPartnerCredential(cmd: DaemonCommand): boolean {
   const c = cmd as unknown as Record<string, unknown>;
-  const keys = ['token', 'code', 'currentPartnerPassword'];
+  // `partnerPassword` (MUTATE_RULES) também: sem ele as tentativas de senha ficavam fora do limite (review 2026-11-29).
+  const keys = ['token', 'code', 'currentPartnerPassword', 'partnerPassword'];
   if (cmd.type !== 'PAIR_PARTNER') keys.push('password');
   return keys.some((k) => typeof c[k] === 'string' && (c[k] as string).length > 0);
 }
 
 const KNOWN_CATEGORY_IDS: ReadonlySet<string> = new Set(PREDEFINED_CATEGORIES.map((c) => c.id));
+
+/** Trim + minúsculas + sem vazios + sem duplicadas (ordem preservada). */
+const normalizeIdList = (items: readonly string[]): string[] =>
+  Array.from(new Set(items.map((s) => s.trim().toLowerCase()).filter(Boolean)));
+
+/**
+ * B1 (review 2026-11-29): valida e normaliza a entrada do MUTATE_RULES **antes** da catraca e antes de gravar.
+ * A catraca comparava categorias em minúsculas, mas o estado gravava o texto cru: `["ADULT"]` passava e
+ * desligava a categoria (os consumidores comparam exato). Ids desconhecidos novos são recusados; os que já
+ * estão no estado (lista removida numa atualização) são tolerados para não virar 400 eterno.
+ */
+function normalizeMutateRules(
+  raw: unknown,
+  current: ProtectionRuleset
+): { ok: true; rules: ProtectionRuleset } | { ok: false; detail: string } {
+  if (!raw || typeof raw !== 'object') return { ok: false, detail: '`rules` ausente ou inválido.' };
+  const r = raw as Record<string, unknown>;
+  const limits = { enabledCategories: [100, 64], blockedDomains: [20_000, 2048], allowlistDomains: [20_000, 2048], keywords: [5_000, 256] } as const;
+  for (const [key, [maxItems, maxLen]] of Object.entries(limits)) {
+    if (!isStringArray(r[key], maxItems, maxLen)) return { ok: false, detail: `\`${key}\` deve ser uma lista de textos (até ${maxItems}).` };
+  }
+  if (typeof r.lockIncognito !== 'boolean') return { ok: false, detail: '`lockIncognito` deve ser verdadeiro ou falso.' };
+  const categories = normalizeIdList(r.enabledCategories as string[]);
+  const tolerated = new Set(normalizeIdList(current.enabledCategories));
+  const unknown = categories.filter((c) => !KNOWN_CATEGORY_IDS.has(c) && !tolerated.has(c));
+  if (unknown.length > 0) return { ok: false, detail: `Categoria desconhecida: ${unknown.join(', ')}.` };
+  return {
+    ok: true,
+    rules: {
+      enabledCategories: categories,
+      blockedDomains: r.blockedDomains as string[],
+      allowlistDomains: r.allowlistDomains as string[],
+      keywords: normalizeIdList(r.keywords as string[]),
+      lockIncognito: r.lockIncognito,
+    },
+  };
+}
+
+/** Migração de estados gravados antes da B1: devolve as regras normalizadas, ou null se já estavam. */
+function migrateStoredRules(rules: ProtectionRuleset): ProtectionRuleset | null {
+  const enabledCategories = normalizeIdList(rules.enabledCategories);
+  const keywords = normalizeIdList(rules.keywords);
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+  if (same(enabledCategories, rules.enabledCategories) && same(keywords, rules.keywords)) return null;
+  return { ...rules, enabledCategories, keywords };
+}
 
 function isStringArray(v: unknown, maxItems: number, maxLen: number): v is string[] {
   return Array.isArray(v) && v.length <= maxItems && v.every((s) => typeof s === 'string' && s.length <= maxLen);
@@ -882,6 +929,12 @@ export class MonBlockDaemon {
     if (!this.clockRestored) {
       if (reconciled.state.clock) this.clock.restore(reconciled.state.clock);
       this.clockRestored = true;
+      // B1: estados gravados antes da normalização (ex.: "ADULT") são corrigidos uma vez, na subida.
+      const migrated = migrateStoredRules(reconciled.state.rules);
+      if (migrated) {
+        reconciled.state = { ...reconciled.state, rules: migrated };
+        this.save(reconciled.state);
+      }
     }
     return reconciled;
   }
@@ -1400,12 +1453,17 @@ export class MonBlockDaemon {
       }
 
       case 'MUTATE_RULES': {
+        const input = normalizeMutateRules((cmd as { rules?: unknown }).rules, state.rules);
+        if (!input.ok) {
+          return buildProblem(400, 'Regras Inválidas', input.detail, '/ipc/monblockd/mutate-rules');
+        }
+        const incoming = input.rules;
         const existingBlockedSet = new Set(
           state.rules.blockedDomains.map(
             (d) => sanitizeAndNormalizeUrl(d)?.domain ?? d.trim().toLowerCase()
           )
         );
-        const newBlockedCandidates = cmd.rules.blockedDomains.filter((raw) => {
+        const newBlockedCandidates = incoming.blockedDomains.filter((raw) => {
           const norm = sanitizeAndNormalizeUrl(raw)?.domain;
           return !norm || !existingBlockedSet.has(norm);
         });
@@ -1419,16 +1477,19 @@ export class MonBlockDaemon {
           );
         }
 
+        // Domínio já gravado que não sanitiza (regra antiga) é mantido como está: sem isso ele sumia do
+        // `next`, a catraca via remoção e toda mutação seguinte dava 403 para sempre.
+        const storedBlocked = new Set(state.rules.blockedDomains);
         const normalizedBlockedDomains = Array.from(
           new Set(
-            cmd.rules.blockedDomains
-              .map((raw) => sanitizeAndNormalizeUrl(raw)?.domain)
+            incoming.blockedDomains
+              .map((raw) => sanitizeAndNormalizeUrl(raw)?.domain ?? (storedBlocked.has(raw) ? raw : undefined))
               .filter((d): d is string => Boolean(d))
           )
         );
 
         const normalizedAllowlist: string[] = [];
-        for (const rawAllow of cmd.rules.allowlistDomains) {
+        for (const rawAllow of incoming.allowlistDomains) {
           const parsed = sanitizeAndNormalizeUrl(rawAllow);
           if (!parsed) {
             return buildProblem(
@@ -1449,11 +1510,11 @@ export class MonBlockDaemon {
         });
 
         const normalizedNextRules: ProtectionRuleset = {
-          enabledCategories: Array.from(new Set(cmd.rules.enabledCategories)),
+          enabledCategories: incoming.enabledCategories,
           blockedDomains: normalizedBlockedDomains,
           allowlistDomains: Array.from(new Set(normalizedAllowlist)),
-          keywords: Array.from(new Set(cmd.rules.keywords)),
-          lockIncognito: cmd.rules.lockIncognito,
+          keywords: incoming.keywords,
+          lockIncognito: incoming.lockIncognito,
         };
 
         const ratchetDecision = canMutateProtectionRule({
