@@ -1,174 +1,252 @@
-# Plano: correções do /review max (bloqueadores + importantes de segurança e confiabilidade)
+# Plano v2: correções do /review max (bloqueadores + importantes de segurança e confiabilidade)
 
 - **Data:** 2026-11-29
-- **Status:** PROPOSTO (aguarda /plan-criticize e aprovação)
+- **Status:** PROPOSTO v2. O /plan-criticize deu 0/100 na v1, e o goldfish-critic deu NÃO APTO na v1; esta versão incorpora os achados dele. Aguarda aprovação.
 - **Origem:** `docs/ai/reports/2026-11-29-review-max-sistema.md`. 3 bloqueadores confirmados e 18 importantes.
-- **Branches:**
-  - uma por fase (`fix/b1-categorias`, `fix/b3-cofres`, `feat/b2-auth-pipe`, `fix/seguranca-importantes`, `fix/confiabilidade`, `feat/onboarding-conta-padrao`);
-  - cada uma com PR para `dev`, CI obrigatório e auto-merge.
+- **Branches:** uma por fase (`fix/b1-entrada-mutate`, `fix/b3-cofres`, `feat/b2-canal-autenticado`, `fix/seguranca-importantes`, `fix/confiabilidade`), cada uma com PR para `dev`, CI obrigatório e auto-merge.
 
-## 1. Objetivo e critérios de aceite (BDD)
+## Mudanças em relação à v1 (goldfish-critic)
 
-- **B1.** Um `MUTATE_RULES` com `enabledCategories: ["ADULT"]`, `[" adult"]` ou com id desconhecido **sem** o Ajudante, quando a categoria atual é `adult`, resulta em `adult` gravado (normalizado) ou em 403. Nunca em `adult` desativada.
-- **B2.**
-  - **Dado** um processo comum com uma instância impostora de `\\.\pipe\monblockd` (com o daemon rodando ou parado), **quando** o app conecta nela, **então** o app não envia comando nenhum (nem `GET_STATE`) e se marca `offline`. A vigia segue com as últimas regras conhecidas.
-  - **E** com o daemon verdadeiro tudo funciona como hoje.
-- **B3.** **Dado** EBUSY ou EACCES nos 3 cofres, **quando** roda o `tick()` ou um comando que grava, **então** nada é gravado, e a próxima leitura com sucesso devolve as credenciais do Ajudante e as listas intactas.
-- **Segurança (importantes).**
-  - 5 `MUTATE_RULES` com `partnerPassword` errada resultam em 429.
-  - `VERIFY_OFFLINE_TOKEN` e `VERIFY_RECOVERY_CODE` com `target:'*'` vindos do IPC resultam em 400.
-  - Instalar com `C:\ProgramData\monBlock` pré-criada pela pessoa deixa a pasta com dono Administradores e sem ACE da pessoa. O boot recusa qualquer ACE fora de SY e BA.
-  - Disparar o cooldown de emergência e parar o serviço por mais de 15 min (mesmo parada limpa) geram alerta ao Ajudante.
-- **Confiabilidade.**
-  - Um `applyWebRules` que lança ainda manda o alerta de drift.
-  - Um alerta só é marcado como enviado quando o envio dá certo.
-  - A adulteração de cofre vira alerta.
-  - A Camada 3 volta sozinha depois de falhas do helper (backoff) e mostra "Camada 3 desligada" na bandeja enquanto estiver fora.
-  - O `Setup.exe` sai com código diferente de zero se o `install-service.ps1` falhar.
-- **Onboarding.**
-  - O app orienta a usar uma conta padrão do Windows (ou do macOS) com a senha de administrador guardada pelo Ajudante.
-  - Avisa para reiniciar os navegadores que estavam abertos na instalação.
+- **Fase 3 trocada.** Assinar um nonce **não** fecha o B2: um impostor-relay passa o HELLO ao daemon real, devolve a assinatura válida e lê as senhas em claro. A v2 usa um **canal autenticado e cifrado**: X25519 efêmero assinado por Ed25519 sobre o transcript, e todos os frames em AES-256-GCM com contador. Um relay vira só um cano cego.
+- **Fase 3 ganhou:**
+  - pública lida de um caminho que **não** vem de `process.env.ProgramFiles` (variável do usuário; `main.ts:290`);
+  - daemon que **não morre** se o `listen` falhar por pipe sequestrado (`entry.ts:321-323` hoje lança);
+  - status `online` só depois do handshake;
+  - interruptor fixo no build;
+  - ameaça residual (UI falsa, app modificado) registrada no ADR;
+  - **sem** handshake no macOS: o socket fica em diretório `root:monblock 0750` e o usuário não cria socket ali.
+- **Fase 2 ganhou:**
+  - trava de escrita **no `TripleStateStore`** (save, cura, tombstone);
+  - só-leitura com **qualquer** `ioError` e menos de 3 leituras válidas (evita regredir a um cofre antigo);
+  - `clockRestored` não é marcado com `ioError`;
+  - aplicação do último estado bom em memória, unido ao fail-closed;
+  - rate limit em memória e estado `degraded`;
+  - EACCES distinguido de "não existe".
+- **Fase 1 ganhou:**
+  - **validação de schema** do `cmd.rules` (hoje tipos errados dão 500 ou gravam `lockIncognito:"no"`);
+  - keywords gravadas normalizadas;
+  - ids desconhecidos **já presentes** no estado são tolerados;
+  - migração no boot do daemon (não no store);
+  - sem normalização espalhada nos consumidores (corte).
+- **Reordenação:**
+  - o rate limit do `partnerPassword` entra na fase 1;
+  - o cache de regras para o boot entra na fase 3, assinado pela chave do daemon.
+- **Fase 4:**
+  - pasta de dados pré-criada vai para **quarentena** e é recriada (não "consertada");
+  - o boot confere dono e filhos;
+  - o alerta de parada usa `os.uptime()` (houve boot dentro da lacuna?) no lugar do PRESHUTDOWN, que não foi verificado.
+- **Fase 6 (onboarding)** virou PRD separado: é UI e não bloqueia segurança.
+
+## 1. Critérios de aceite (BDD)
+
+- **B1.** Sem o Ajudante, com `adult` ativa, `MUTATE_RULES` com:
+  - `["ADULT"]` / `[" adult"]` → grava `adult` (normalizado), nunca desativa;
+  - tipos errados (`enabledCategories:"adult"`, `[1]`, `rules` ausente, `lockIncognito:"no"`) → 400, sem 500 e sem gravar;
+  - id desconhecido **novo** → 400; id desconhecido **já presente** no estado → tolerado.
+- **Rate limit:** 5 `MUTATE_RULES` com `partnerPassword` errada → 429.
+- **B2 (Windows).** Com o daemon **rodando**, um processo comum faz relay entre o app e o daemon real (cria instância, conecta no daemon, repassa bytes). **Então:**
+  - o impostor não consegue ler nenhum comando nem resposta (só vê texto cifrado);
+  - qualquer alteração de byte derruba a conexão (GCM);
+  - o app nunca envia segredo em claro.
+- **B2, daemon parado** com instância impostora: o app fica `offline` (handshake falha) e nunca mostra "Proteção ativa".
+- **B2, pipe sequestrado** (impostor cria a 1ª instância antes do daemon): o daemon **continua** aplicando hosts e políticas, tenta o `listen` de novo com backoff, registra ERROR e alerta o Ajudante.
+- **B3.** EBUSY/EACCES em 1, 2 ou 3 cofres → nenhuma gravação até as 3 leituras voltarem válidas:
+  - nem `save`, nem cura, nem tombstone, nem relógio;
+  - as regras aplicadas são o último estado bom em memória unido ao fail-closed;
+  - o `GET_STATE` informa `degraded`;
+  - a próxima leitura boa devolve credenciais e listas intactas.
+- **Importantes de segurança:**
+  - `target:'*'` vindo do IPC em token offline ou código de recuperação → 400;
+  - pasta de dados pré-criada com dono que não é SY/BA → renomeada para quarentena e recriada pelo instalador;
+  - o boot recusa dono ou ACE fora de SY/BA na raiz e nos filhos;
+  - cooldown de emergência e lacuna de heartbeat maior que 15 min sem boot do SO dentro (`os.uptime()`) → alerta ao Ajudante.
 
 ## 2. Fases
 
-### Fase 1: B1, categorias normalizadas (pequena)
+### Fase 1: entrada do `MUTATE_RULES` (B1) + rate limit (pequena)
 
-- **`MUTATE_RULES`** (`src/daemon/monblockd.ts` ~1451):
-  - `enabledCategories` passa por `trim().toLowerCase()`, filtro por `KNOWN_CATEGORY_IDS` e dedupe, **antes** de `canMutateProtectionRule` e antes de gravar;
-  - id desconhecido dá 400, sem ser ignorado em silêncio.
-- **Defesa em profundidade:** `familyDnsFor`, `findCategoryForHost` e as categorias do enforcer comparam normalizado. Uma função `normalizeCategoryId` em `categories.ts` é usada por todos.
-- **Migração:** no `loadAndReconcile`, normalizar `rules.enabledCategories` de estados já gravados. Corrige quem já foi afetado.
+- **Schema** em `MUTATE_RULES`, antes de tudo:
+  - `rules` objeto;
+  - `enabledCategories`, `blockedDomains`, `allowlistDomains` e `keywords` com `isStringArray` e limites (mesma função de `monblockd.ts:272`);
+  - `lockIncognito` boolean.
+  - Falha → 400.
+- **Normalizar na fronteira, antes da catraca e antes de gravar:**
+  - categorias: `trim().toLowerCase()`, dedupe; novas aceitas só se estiverem em `KNOWN_CATEGORY_IDS`; as já presentes no estado atual são toleradas;
+  - keywords: `trim().toLowerCase()`, dedupe;
+  - domínios e allowlist continuam com `sanitizeAndNormalizeUrl`.
+  - Domínio **já gravado** que não sanitiza é mantido como está, para não virar 403 eterno.
+- **Migração no boot do daemon:** normaliza categorias e keywords do estado carregado e grava explicitamente (fora do store; respeita o só-leitura da fase 2).
+- **`partnerPassword`:** entra em `carriesPartnerCredential` (`monblockd.ts:245-250`) e em `SECRET_FIELDS`/`SECRET_COMMANDS` (`daemon-client.ts:15-23`).
+- **Testes:** os casos do BDD de B1 e do rate limit; migração de `"ADULT"` gravado.
+
+### Fase 2: cofres em falha de E/S (B3)
+
+- **`TripleStateStore`:**
+  - `readVault` separa ENOENT (não existe) de qualquer outro erro, inclusive EACCES no diretório (`state-store.ts:330`);
+  - o `ReconcileResult` traz `ioError`;
+  - com `ioError` e menos de 3 leituras válidas, o store entra em **somente-leitura**;
+  - `save`, `writeVaultAtomically`, cura, `writeTombstone` e `clearTombstone` lançam `VaultUnavailableError` sem tocar em disco.
+  - O próximo `loadAndReconcile` com 3 leituras válidas sai do modo.
+- **Daemon:**
+  - com `ioError`, `clockRestored` não é marcado;
+  - o tick aplica o **último estado bom em memória** (do último `loadState` válido desta execução) unido ao fail-closed (adult + `lockIncognito`), sem gravar;
+  - comandos que gravam → 503;
+  - `GET_STATE` → `{degraded:true}` e a UI mostra "Proteção em modo de segurança";
+  - o rate limit de autenticação ganha um contador em memória que vale no só-leitura.
+- **Log:** ERROR `vault.io_error` com throttle.
 - **Testes:**
-  - `["ADULT"]`, `[" adult"]` e `["adult","GAMBLING"]` sem Ajudante;
-  - estado gravado com `"ADULT"` volta como `adult`.
+  - EBUSY em 3 e em 2 de 3 (um válido e antigo): nenhuma escrita, sem regressão;
+  - EACCES no diretório não vira "inicialização limpa";
+  - os cofres voltam → credenciais intactas;
+  - relógio não regravado.
 
-### Fase 2: B3, cofres que não sobrescrevem em falha de E/S (pequena)
+### Fase 3: canal autenticado e cifrado entre app e daemon no Windows (B2; ADR-0019)
 
-- **`ReconcileResult`** ganha `ioError: boolean`. Com ele ligado, o daemon fica em **modo só-leitura**:
-  - `save()` lança `VaultUnavailableError`, sem gravar;
-  - o `runTick` aplica as regras do estado fail-closed (adult + `lockIncognito`) **sem gravar**;
-  - comandos que gravam respondem 503.
-- O próximo tick tenta ler de novo e sai do modo só-leitura quando os cofres voltam.
-- Log ERROR estruturado: `vault.io_error`.
-- **Testes:**
-  - EBUSY nos 3 cofres + `tick()` + `MUTATE_RULES`: nada gravado;
-  - os cofres voltam: credenciais intactas.
+**Chaves:**
 
-### Fase 3: B2, autenticação do daemon na própria conexão (média; ADR-0019)
+- O daemon gera um par **Ed25519** de longo prazo:
+  - a privada fica no DATA_DIR (SY/BA);
+  - a **pública** fica em `%ProgramFiles%\monBlock\daemon.pub`, que só admin grava, e é **regravada a partir da privada** se sumir (upgrade).
+- O app acha a pública **sem variável de ambiente**: `path.dirname(process.execPath)` empacotado (`{app}\app\monBlock.exe` → `{app}\daemon.pub`), com fallback para a pasta conhecida via `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`.
+- Vale o mesmo para o `pipe-server-check.ps1` enquanto a W21 existir.
 
-**Protocolo (Windows e macOS):**
+**Handshake** (`node:crypto`, sem dependência nova):
 
-- O daemon gera, na 1ª subida, um par **Ed25519** com `crypto.generateKeyPairSync`:
-  - a **chave privada** fica no DATA_DIR (só SYSTEM/Administradores; no macOS, root 600);
-  - a **chave pública** é gravada em `%ProgramFiles%\monBlock\daemon.pub` (Windows) ou em `/Library/Application Support/monBlock/daemon.pub`, com root:wheel 644 (macOS). Só admin altera esses caminhos.
-- Novo comando `HELLO {nonce}`, em que o nonce tem 32 bytes aleatórios do app.
-  - O daemon responde `{sig}`, com a assinatura de `"monblockd-hello-v1:" + nonce + ":" + pid`.
-  - O app verifica com a pública (relida a cada conexão, sem cache: se a chave mudar, vale a nova).
-- O `DaemonClient` faz o `HELLO` **logo depois do `connect` e antes de qualquer comando**, inclusive `GET_STATE`.
-  - Assinatura inválida, ausente ou com timeout: destrói o socket e fica `offline`.
-  - A vigia mantém as últimas regras conhecidas; a fase 5 cobre o boot com o cache.
-- **Compatibilidade:** o daemon aceita comandos sem `HELLO` (clientes antigos). A segurança vem do **cliente** exigir a prova.
-- **A W21 (PPID)** continua como camada extra. A DACL não muda: tirar `FILE_CREATE_PIPE_INSTANCE` quebraria a escrita do cliente Node, que abre com `GENERIC_WRITE`.
-- **Rotação:** se o DATA_DIR for apagado (só um admin consegue), o daemon gera um par novo e regrava a pública. Fica registrado em log WARN e, com Ajudante pareado, gera alerta de adulteração.
-- **Ciclo de vida da chave:**
-  - a desinstalação apaga `daemon.pub` (pasta do app) e a chave privada (DATA_DIR);
-  - `uninstall.ps1` e `uninstall.sh` conferem.
+1. App → `HELLO {v:1, appEph: X25519 pública efêmera, nonceA}`.
+2. Daemon → `{daemonEph, nonceD, sig: Ed25519(privada, transcript)}`, com `transcript = "monblockd-v1" || appEph || nonceA || daemonEph || nonceD`.
+3. O app verifica a `sig` com a pública. Os dois derivam `k = HKDF-SHA256(X25519(eph), salt = nonceA||nonceD, info = "monblockd-v1")` → chaves por direção.
+4. Daí em diante cada frame é `AES-256-GCM(chave da direção, IV = contador de 96 bits, AAD = tipo)`. Contador fora de ordem ou tag inválida derruba a conexão.
+
+**Cliente:**
+
+- `online` só depois do handshake (hoje é no `connect`, `daemon-client.ts:122-127`);
+- handshake a cada (re)conexão (o servidor fecha conexões ociosas em 5 s, `ipc-server.ts:79,87`);
+- daemon antigo (400 no `HELLO`) → `offline`, nunca `online`.
+
+**Servidor:**
+
+- aceita `HELLO` e então só frames cifrados nessa conexão;
+- conexões sem `HELLO` continuam aceitas por um release (app antigo), o que é seguro porque a proteção vem do **cliente** exigir o canal.
+
+**`listen` resiliente:** se o pipe já existe (sequestrado), o daemon **não** lança:
+
+- segue com o watchdog, hosts e políticas;
+- tenta o `listen` de novo com backoff de 5 s → 60 s;
+- registra ERROR e alerta o Ajudante uma vez por hora.
+
+**Interruptor:** `requireDaemonChannel` é constante de build (padrão ligado), não lido de env nem de argumento.
+
+**Cortes:**
+
+- a W21 (PowerShell/PPID por conexão) sai quando o canal estiver no ar;
+- **macOS fica fora:** socket em diretório `root:monblock 0750`.
+
+**Cache de regras para o boot com o daemon fora** (era a 5.3):
+
+- o daemon assina (Ed25519) um snapshot `{rules, issuedAt}` sem segredos e o app guarda no perfil;
+- no boot sem daemon, o app usa o snapshot **só se a assinatura conferir e tiver menos de 7 dias**;
+- grants nunca entram no snapshot (só endurece).
+
+**ADR-0019:** registra o protocolo e a ameaça residual. Uma **UI falsa** ou um app modificado que peça a senha ao Ajudante não é resolvido por autenticação do pipe. A mitigação é orientar o Ajudante a só digitar a senha no próprio celular (fluxo Telegram), que fica como item do PRD de onboarding.
 
 **Testes:**
 
-- unitários do handshake: assinatura válida, nonce diferente, assinatura de outra chave, timeout, servidor que manda comando antes;
-- **E2E Windows:** impostor sem elevação com o serviço **rodando** e **parado**; o app (cliente) recusa;
-- **E2E macOS:** socket impostor num caminho alternativo; o cliente com a pública verdadeira recusa;
-- **teste real nesta máquina:** o `pipe-impostor2.ps1` do review cria a instância e o app não envia nada a ela (log `hello.failed`).
+- **unitários:**
+  - handshake com chave errada, transcript alterado, frame alterado ou reordenado (GCM/contador);
+  - daemon antigo (400 vira `offline`);
+  - `online` só depois do handshake;
+  - pública ausente vira regravada;
+- **E2E Windows:**
+  1. **relay ativo** sem elevação, com o daemon rodando, repassando bytes: o app funciona, mas o relay só vê texto cifrado (o teste confere que o relay não acha `password` nem JSON nos bytes);
+  2. impostor que responde sozinho com o daemon parado: app `offline`;
+  3. pipe sequestrado antes do boot: o daemon segue aplicando hosts e registra ERROR;
+- **teste real nesta máquina:** o `pipe-impostor2.ps1` do review, mais um relay simples.
 
-### Fase 4: importantes de segurança (pequenas, um commit cada)
+### Fase 4: importantes de segurança
 
-1. `partnerPassword` entra em `carriesPartnerCredential` (rate limit) e em `SECRET_FIELDS`/`SECRET_COMMANDS` do cliente.
-2. `VERIFY_OFFLINE_TOKEN` e `VERIFY_RECOVERY_CODE` recusam `target:'*'`.
-   - O alvo vem do pedido salvo (`unblockRequests` pelo `challengeCode`) quando existir.
-   - Pôr o domínio dentro do MAC fica fora (muda o formato que o Ajudante usa; plano próprio).
-3. **Dono do DATA_DIR:**
-   - `install-service.ps1` roda `icacls /setowner *S-1-5-32-544 /T` + `/reset` antes do `/grant:r`;
-   - `ensureDataDirAcl` passa a **lista de permissão** (só SY e BA, dono BA ou SY); fora disso, modo fail-closed + log.
-4. **Alertas ao Ajudante:**
-   - ao iniciar o cooldown de emergência e a cada 24 h enquanto ele durar;
-   - intervalo de heartbeat maior que 15 min **mesmo** com `cleanShutdown`, exceto desligamento do sistema (`SERVICE_CONTROL_PRESHUTDOWN` no WinSW, ou `shutdown` no macOS).
-5. **Executáveis do sistema por caminho absoluto** no processo SYSTEM: `reg`, `icacls`, `schtasks`, `ipconfig`.
-6. **`CHECK_PAIRING_STATUS`** mascara o `chatId`; o `ruleLabel` do pedido de liberação passa a ser calculado no daemon.
+1. `VERIFY_OFFLINE_TOKEN` / `VERIFY_RECOVERY_CODE`: recusam `target:'*'` vindo do IPC; o alvo vem do pedido salvo (`unblockRequests` pelo `challengeCode`) quando existir. Domínio dentro do MAC fica fora (muda o fluxo do Ajudante; plano próprio).
+2. **DATA_DIR:**
+   - o `install-service.ps1` renomeia uma pasta pré-existente com dono que não é SY/BA para `monBlock.quarentena-<data>` e recria a pasta com dono BA e ACL só SY/BA (sem herança);
+   - o boot (`ensureDataDirAcl`) confere **dono e ACEs** da raiz e dos filhos (`db`, `run`, `logs`) por lista de permissão; fora dela, fail-closed + ERROR.
+3. **Alertas ao Ajudante:**
+   - cooldown de emergência iniciado (e a cada 24 h);
+   - lacuna de heartbeat maior que 15 min **sem boot do SO dentro dela** (`Date.now() - os.uptime()*1000 > lastHeartbeatMs`), mesmo com `cleanShutdown`.
+4. **Executáveis do sistema por caminho absoluto** no processo SYSTEM: `reg`, `icacls`, `schtasks`, `ipconfig`.
+5. **`CHECK_PAIRING_STATUS`** mascara o `chatId`; o `ruleLabel` do pedido de liberação passa a ser calculado no daemon.
 
 ### Fase 5: confiabilidade e falhas silenciosas
 
 1. **`runTick`:**
-   - `applyWebRules` em try/catch (falha vira `apply:<erro>` no drift);
+   - `applyWebRules` em try/catch (vira drift `apply:<erro>`);
    - `lastDriftAlertMs` só com `ok` do envio;
    - `tamperDetected` vira alerta;
-   - drift sempre em log WARN.
+   - drift sempre em WARN.
 2. **IPC:** o `.catch` do `ipc-server` registra `{type, err}` em ERROR.
 3. **Camada 3:**
-   - o `watcher-loop` não para de vez: backoff de 5, 15 e 60 min;
-   - o helper conta timeouts seguidos de probe (5 ou mais → `degraded` + aviso único);
-   - estado "Camada 3 desligada" na bandeja;
-   - cache local das últimas regras (só leitura, sem segredos) para o boot com o daemon fora.
+   - o `watcher-loop` não para de vez (backoff de 5, 15 e 60 min);
+   - o helper conta timeouts seguidos (5 ou mais → `degraded` + aviso único);
+   - "Camada 3 desligada" na bandeja.
 4. **Desinstalação:**
-   - `rollbackHostsFromBackup` usa `replaceFileFromTemp`;
-   - `restoreSystemCleanState` com passos isolados;
-   - o estado `uninstallPending` suspende o watchdog;
+   - `rollbackHostsFromBackup` com `replaceFileFromTemp`;
+   - passos isolados em `restoreSystemCleanState`;
+   - `uninstallPending` suspende o watchdog;
    - `onUninstalled` com falha responde 500;
-   - `uninstall.ps1` copiado para `%ProgramData%\monBlock-uninstall\` antes de apagar `{app}`.
+   - `uninstall.ps1` roda de `%ProgramData%\monBlock-uninstall\`.
 5. **Hosts:** a desinstalação remove só o bloco pelos marcadores; o backup é o último recurso e nunca é gravado com o marcador.
 6. **Instalador:** `install-service.ps1` em `CurStepChanged(ssPostInstall)` com `Exec` + `ResultCode`; falha mostra erro e sai com código diferente de zero.
 7. **macOS e Linux:** `execFile` com `timeout: 30_000`; o executor Linux como root lança e registra o erro.
-8. **App Electron:**
+8. **Electron:**
    - `assertTrustedSender` em todos os `ipcMain.handle`;
    - `validateNavigationUrl` com caminho absoluto;
    - "reinstalar serviço" por plataforma;
    - `query-session-end` no Windows.
 
-### Fase 6: onboarding (UI)
+## 3. Restrições
 
-- **Passo novo no onboarding:**
-  - "Use uma **conta padrão** no dia a dia; a senha de administrador fica com o seu Ajudante", com o link para as configurações de contas do Windows e do macOS;
-  - o app detecta se a conta atual é administradora (Windows: grupo S-1-5-32-544 no token; macOS: grupo `admin`) e mostra um alerta não bloqueante.
-- **Aviso pós-instalação:** "Reinicie os navegadores abertos (Dia, Firefox…) para a proteção valer".
-
-## 3. Fora do escopo (plano próprio: cadeia de suprimentos e release)
-
-- assinatura Authenticode e notarização no macOS (precisa de certificado, com custo);
-- workflow de release com proveniência/SBOM;
-- actions fixadas por SHA;
-- Node fixado na versão exata;
-- verificação de assinatura no atualizador;
-- E2E de upgrade.
-
-## 3a. Restrições
-
-- **Sem dependência nova de runtime:** Ed25519 e `randomBytes` vêm do `node:crypto`, e os ACLs usam `icacls`/`whoami` do sistema.
+- **Dependências:** nenhuma nova. X25519, Ed25519, HKDF e AES-GCM vêm de `node:crypto`; ACLs por `icacls` e `whoami` com caminho absoluto.
 - **Latência:**
-  - o handshake da fase 3 cabe em ≤ 50 ms no p95 por conexão, com timeout de 2 s;
-  - nenhum comando novo bloqueia a fila serializada do daemon por mais de 30 s (timeouts explícitos).
-- **Concorrência:** o modo só-leitura da fase 2 e o `uninstallPending` da fase 5 são lidos dentro da fila serializada, sem corrida com o tick.
-- **Zero segredo novo em log:** chave privada e nonce nunca vão para log; a pública pode.
-- **Compatibilidade:** daemon novo com app antigo e app novo com daemon antigo não podem quebrar a proteção. O pior caso aceito é o app `offline`, nunca "Proteção ativa" falsa.
+  - handshake ≤ 50 ms no p95 por (re)conexão, timeout de 2 s;
+  - cifragem por frame menor que 1 ms;
+  - nenhum passo novo bloqueia a fila do daemon por mais de 30 s.
+- **Concorrência:** só-leitura e `uninstallPending` são lidos dentro da fila serializada.
+- **Segredos:** chave privada, chaves de sessão e nonces nunca vão para log.
+- **Compatibilidade:**
+  - app novo + daemon antigo = `offline` (nunca "ativo" falso);
+  - daemon novo + app antigo = funciona por um release.
 
 ## 4. Riscos e casos de borda
 
-- **B2, chave pública ausente** (instalação antiga sem a fase 3): o app fica `offline` até o daemon novo subir.
-  - O instalador grava a pública na primeira subida do daemon novo.
-  - O app tenta a cada 5 s, e o status "verificando proteção" não pode virar "Proteção ativa".
-- **B2, desempenho:** o handshake custa uma assinatura e uma verificação Ed25519 por conexão (~0,1 ms). O cliente é persistente, com uma conexão por vida.
-- **B3, o modo só-leitura prolongado** (antivírus travando sempre): o daemon impõe o fail-closed sem gravar. O log ERROR repetido entra no throttle do alerta.
-- **Fase 4.4, falso positivo** de "ficou inativo" em reinício do Windows: diferenciar pelo `PRESHUTDOWN`; se o WinSW não expuser, aceitar o alerta com o texto "o PC pode ter sido reiniciado".
-- **Fase 6, detecção de admin com UAC:** o token filtrado não mostra Administradores. Usar `whoami /groups` (grupo presente, mesmo "desabilitado") ou `NetUserGetLocalGroups`.
+- **Admin troca `daemon.pub`:** fora do modelo (admin já desliga tudo). A rotação legítima (DATA_DIR apagado) gera alerta de adulteração.
+- **Relógio do só-leitura prolongado** (antivírus travando sempre): o daemon segue protegendo com o último estado bom em memória. Em reinício nessa condição, só o fail-closed, com aviso.
+- **Contador de frames:** 96 bits, sem risco de estouro; cada reconexão gera chaves novas.
+- **Fase 4.2:** handles abertos pela pessoa numa pasta pré-criada não sobrevivem ao rename para quarentena com a pasta nova recriada. Junctions e hardlinks dentro dela ficam na quarentena.
 
 ## 5. Rollback
 
 - Cada fase é um PR revertível.
-- A fase 3 tem um interruptor no cliente (`requireDaemonProof`, padrão ligado depois do teste real). O daemon é compatível com clientes antigos.
+- A fase 3 tem compatibilidade: o daemon novo aceita o app antigo por um release. Reverter o app volta à W21 + PPID (a regressão de segurança é conhecida).
 
 ## 6. Ordem e verificação
 
-1. Fase 1 → PR, CI, reinstalar aqui, teste real (envio de `"ADULT"` pelo pipe, que deve ser recusado ou normalizado).
-2. Fase 2 → PR, CI (teste unitário de EBUSY).
-3. Fase 3 + ADR-0019 → PR, CI com os E2E novos, teste real do impostor.
-4. Fases 4, 5 e 6 → um PR por fase.
-5. Release 0.12.0 (pré-release) com o CHANGELOG.
+1. **Fase 1** → PR, CI, reinstalar, teste real: `"ADULT"` e tipos errados pelo pipe.
+2. **Fase 2** → PR, CI (unitários de EBUSY/EACCES).
+3. **Fase 3 + ADR-0019** → PR, CI com os E2E de relay, impostor e pipe sequestrado, teste real.
+4. **Fase 4** → PR, CI + E2E (pasta pré-criada).
+5. **Fase 5** → PR.
+6. **Pré-release 0.12.0** com o CHANGELOG.
+
+## 7. Fora do escopo (planos ou PRDs próprios)
+
+- **Onboarding (PRD):**
+  - conta padrão com a senha de admin guardada pelo Ajudante, e aviso se a conta for admin;
+  - reiniciar navegadores;
+  - Ajudante digita a senha só no próprio celular.
+- **Cadeia de suprimentos e release:**
+  - Authenticode e notarização;
+  - workflow de release com proveniência/SBOM;
+  - actions por SHA;
+  - Node fixo;
+  - assinatura verificada no atualizador;
+  - E2E de upgrade.
+- **Domínio dentro do MAC** do token offline.
+- **Canal cifrado no macOS** (hoje a permissão do diretório basta).
