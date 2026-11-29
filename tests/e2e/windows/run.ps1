@@ -20,6 +20,8 @@ function Check([string]$name, [bool]$ok, $detail = '') {
   Write-Host ("[{0}] {1} {2}" -f $(if ($ok) { 'OK ' } else { 'FALHOU' }), $name, $detail)
   if (-not $ok) { $failures.Add($name) }
 }
+# Comando nativo com stderr juntado: no PS 5.1 o 2>&1 sob 'Stop' vira excecao (ex.: chave ou tarefa ausente).
+function Native([scriptblock]$cmd) { $ErrorActionPreference = 'Continue'; (& $cmd 2>&1 | Out-String) }
 function PipeUp { [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\monblockd' }
 function WaitFor([scriptblock]$cond, [int]$sec) {
   $t = [Diagnostics.Stopwatch]::StartNew()
@@ -67,13 +69,13 @@ try {
   Check 'app.instalado' (Test-Path (Join-Path $installDir 'app\monBlock.exe'))
   Check 'atalho.inicializacao' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\monBlock.lnk")
   Check 'tarefa.vigilia_app' ($null -ne (Get-ScheduledTask -TaskPath '\monBlock\' -TaskName 'App' -ErrorAction SilentlyContinue))
-  Check 'registro.dia' (((reg query 'HKLM\SOFTWARE\Policies\TheBrowserCompany\Dia\URLBlocklist' 2>&1 | Out-String) -match 'REG_SZ'))
+  Check 'registro.dia' ((Native { reg query 'HKLM\SOFTWARE\Policies\TheBrowserCompany\Dia\URLBlocklist' }) -match 'REG_SZ')
   Check 'sem.desinstalador' (-not (Test-Path "$installDir\unins000.exe"))
 
   # 2. Camadas 1 e 2 aplicadas no boot (estado padrao: Adulto).
   $null = WaitFor { (Get-Content $hostsPath -Raw) -match 'MONBLOCK START' } 30
   Check 'hosts.bloco' ((Get-Content $hostsPath -Raw) -match 'MONBLOCK START')
-  $edge = (reg query 'HKLM\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist' 2>&1 | Out-String)
+  $edge = Native { reg query 'HKLM\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist' }
   Check 'registro.edge' ($edge -match 'REG_SZ')
 
   # 3. Usuario comum: GET_STATE e MUTATE_RULES pelo pipe em < 2 s cada.
@@ -112,7 +114,9 @@ sock.destroy();
   $runCheck = Join-Path $work 'run-check.ps1'
   @"
 param([string]`$Out)
-try { `$r = & '$check' -PipeName monblockd 2>&1 | Out-String; Set-Content -Path `$Out -Value `$r } catch { Set-Content -Path `$Out -Value ('ERRO ' + `$_.Exception.Message) }
+`$ErrorActionPreference = 'Continue'
+# Processo filho: o verificador escreve com [Console]::Out, que nao passa pelo pipeline de um '&' no mesmo processo.
+try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$check' -PipeName monblockd 2>&1 | Out-String; Set-Content -Path `$Out -Value ("`$r(codigo `$LASTEXITCODE)") } catch { Set-Content -Path `$Out -Value ('ERRO ' + `$_.Exception.Message) }
 "@ | Set-Content -Encoding utf8 $runCheck
   function W21AsUser([string]$out) {
     $code = AsUser $ps @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $runCheck, '-Out', $out)
@@ -146,11 +150,11 @@ try { `$r = & '$check' -PipeName monblockd 2>&1 | Out-String; Set-Content -Path 
   Check 'uninstall.agendado' ($LASTEXITCODE -eq 0)
   $gone = WaitFor { -not (Get-Service monblockd -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $dataDir) } 120
   Check 'limpo.servico_e_pastas' ($null -ne $gone) "$gone s"
-  $null = WaitFor { -not ((schtasks /query /tn 'monBlock\Uninstall' 2>&1 | Out-String) -match 'Uninstall') } 30
-  Check 'limpo.tarefa' (-not ((schtasks /query /tn 'monBlock\Uninstall' 2>&1 | Out-String) -match 'monBlock'))
+  $null = WaitFor { -not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'Uninstall') } 30
+  Check 'limpo.tarefa' (-not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'monBlock'))
   Check 'limpo.hosts_hash' ((Get-FileHash $hostsPath -Algorithm SHA256).Hash -eq $hostsHashBefore)
   $left = foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc', 'Mozilla\Firefox') {
-    (reg query "HKLM\SOFTWARE\Policies\$k" /s 2>&1 | Out-String) | Where-Object { $_ -match 'REG_' }
+    (Native { reg query "HKLM\SOFTWARE\Policies\$k" /s }) | Where-Object { $_ -match 'REG_' }
   }
   Check 'limpo.registro' (-not $left) "$left"
   Check 'limpo.tarefa_app' ($null -eq (Get-ScheduledTask -TaskPath '\monBlock\' -TaskName 'App' -ErrorAction SilentlyContinue))
