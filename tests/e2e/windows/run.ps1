@@ -53,6 +53,14 @@ function AsUser([string]$file, [string[]]$arguments, [int]$timeoutSec = 60, [swi
 
 $hostsPath = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $hostsHashBefore = (Get-FileHash $hostsPath -Algorithm SHA256).Hash
+# Politicas que ja existiam antes da instalacao (a imagem do runner traz, ex.: Chrome\DefaultBrowserSettingEnabled):
+# a desinstalacao tem de devolver exatamente isto, nao um registro vazio.
+function PolicySnapshot {
+  foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc', 'Mozilla\Firefox') {
+    (Native { reg query "HKLM\SOFTWARE\Policies\$k" /s }) -split "`r?`n" | Where-Object { $_ -match 'REG_|^HKEY' } | ForEach-Object { $_.Trim() }
+  }
+}
+$policiesBefore = @(PolicySnapshot)
 $installDir = Join-Path $env:ProgramFiles 'monBlock'
 $dataDir = Join-Path $env:ProgramData 'monBlock'
 
@@ -154,10 +162,11 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
   $null = WaitFor { -not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'Uninstall') } 30
   Check 'limpo.tarefa' (-not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'monBlock'))
   Check 'limpo.hosts_hash' ((Get-FileHash $hostsPath -Algorithm SHA256).Hash -eq $hostsHashBefore)
-  $left = foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc', 'Mozilla\Firefox') {
-    (Native { reg query "HKLM\SOFTWARE\Policies\$k" /s }) | Where-Object { $_ -match 'REG_' }
-  }
-  Check 'limpo.registro' (-not $left) "$left"
+  $policiesAfter = @(PolicySnapshot)
+  # So valores (REG_); subchaves vazias que ficam nao contam. Diferenca em qualquer sentido falha.
+  # Sentinela: no PS 5.1 o Compare-Object recusa colecao vazia.
+  $diff = Compare-Object (@('#') + @($policiesBefore | Where-Object { $_ -match 'REG_' })) (@('#') + @($policiesAfter | Where-Object { $_ -match 'REG_' }))
+  Check 'limpo.registro' (-not $diff) (($diff | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; ')
   Check 'limpo.tarefa_app' ($null -eq (Get-ScheduledTask -TaskPath '\monBlock\' -TaskName 'App' -ErrorAction SilentlyContinue))
   Check 'limpo.atalhos' (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\monBlock.lnk"))
 } catch {
