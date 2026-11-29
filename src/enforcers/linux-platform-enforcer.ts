@@ -17,6 +17,7 @@ import { POLICY_DOMAIN_LIMIT } from '../domain/categories.js';
 import type { ProtectionRuleset } from '../storage/state-store.js';
 import {
   buildBrowserPolicies,
+  familyDnsFor,
   type BrowserPolicyParams,
 } from './browser-policy-enforcer.js';
 import {
@@ -107,6 +108,7 @@ export class LinuxPlatformEnforcer implements PlatformEnforcer {
       blockedDomains: effectiveBlockedDomains.slice(0, POLICY_DOMAIN_LIMIT),
       allowlistDomains: effectiveAllowlistDomains,
       lockIncognito: rules.lockIncognito,
+      familyDns: familyDnsFor(rules.enabledCategories),
     };
 
     const { chromiumPolicy, firefoxPolicy } = buildBrowserPolicies(policyParams);

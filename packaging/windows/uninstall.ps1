@@ -56,7 +56,7 @@ Write-Log "hosts: $(if ($hostsOk) { 'restaurado' } else { 'FALHOU' })"
 foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc') {
   $key = "HKLM\SOFTWARE\Policies\$k"
   foreach ($sub in 'URLBlocklist', 'URLAllowlist') { reg delete "$key\$sub" /f 2>&1 | Out-Null }
-  foreach ($v in 'DnsOverHttpsMode', 'IncognitoModeAvailability', 'InPrivateModeAvailability') { reg delete $key /v $v /f 2>&1 | Out-Null }
+  foreach ($v in 'DnsOverHttpsMode', 'DnsOverHttpsTemplates', 'IncognitoModeAvailability', 'InPrivateModeAvailability') { reg delete $key /v $v /f 2>&1 | Out-Null }
 }
 $ff = 'HKLM\SOFTWARE\Policies\Mozilla\Firefox'
 foreach ($sub in 'WebsiteFilter', 'DNSOverHTTPS') { reg delete "$ff\$sub" /f 2>&1 | Out-Null }

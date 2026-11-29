@@ -164,7 +164,26 @@ function sanitizeBenignTitleContexts(rawTitle: string): string {
     .replace(
       /\bsexo\s*:?\s*(?:masculino|feminino|biol[oó]gico|m\/f|outro|n[aã]o\s+informado)\b/gu,
       ' '
+    )
+    // "porn" em sentido figurado ou em saúde/notícia/ferramenta ("food porn", "porn addiction",
+    // "revenge porn law", "how to block porn"): não é conteúdo adulto (plano 2026-11-29, fase A).
+    .replace(
+      /\b(?:food|earth|cabin|room|house|travel|gear|car|design|ruin|map|space|revenge|block|blocking|quit|quitting|stop|anti)[\s-]+porn\b/gu,
+      ' '
+    )
+    .replace(
+      /\bporn[\s-]+(?:addiction|addict|addicts|recovery|industry|ban|bans|law|laws|filter|filters|blocker|blockers|harmful)\b/gu,
+      ' '
     );
+}
+
+/**
+ * Títulos cortados pelo navegador ("Pornography add…", "Free Porn Videos..."): a última palavra antes das
+ * reticências pode ser só o começo de outra ("porn" de "pornography"), então ela não entra na avaliação.
+ * Uma palavra completa seguida de espaço e reticências ("Watch porn …") continua valendo.
+ */
+function dropTruncatedTail(title: string): string {
+  return title.replace(/[\p{L}\p{N}]*\s*(?:…|\.{3,})\s*$/u, '');
 }
 
 const KEYWORD_REGEX_CACHE = new Map<string, RegExp>();
@@ -227,7 +246,10 @@ export function evaluateUrlAndTitle(input: {
   const normalized = sanitizeAndNormalizeUrl(input.url);
   if (!normalized) {
     const rawTerm = (input.url || '').trim().toLowerCase();
-    const sanitizedTitle = sanitizeBenignTitleContexts(safeDecodeUri(input.title || '')).toLowerCase();
+    const sanitizedTitle = sanitizeBenignTitleContexts(dropTruncatedTail(safeDecodeUri(input.title || ''))).toLowerCase();
+    // Caminho só-título da Camada 3 no Windows (url === title): o texto cru entraria de novo no haystack e
+    // anularia a sanitização de contextos benignos e o corte de reticências.
+    const titleOnly = rawTerm === (input.title || '').trim().toLowerCase();
     if (!rawTerm && !sanitizedTitle) return { blocked: false };
 
     // Se não é uma URL com TLD (ex.: busca de termo ou domínio sem TLD no Raio-X):
@@ -249,7 +271,7 @@ export function evaluateUrlAndTitle(input: {
     }
 
     // 3. Verifica palavras-chave simples e combinadas (AND) das categorias ativas e customizadas
-    const haystack = `${rawTerm} ${sanitizedTitle}`.trim();
+    const haystack = titleOnly ? sanitizedTitle.trim() : `${rawTerm} ${sanitizedTitle}`.trim();
     const activeCategoryKeywords = input.state.enabledCategories.flatMap(
       (id) => PREDEFINED_CATEGORIES.find((c) => c.id === id)?.keywords ?? []
     );
@@ -319,7 +341,7 @@ export function evaluateUrlAndTitle(input: {
 
   // Palavras-chave simples e combinadas por vírgula (AND — RN-WEB-06) com fronteira de palavra (RN-WEB-07)
   const decodedUrl = safeDecodeUri(cleanUrl).toLowerCase();
-  const sanitizedTitle = sanitizeBenignTitleContexts(safeDecodeUri(input.title));
+  const sanitizedTitle = sanitizeBenignTitleContexts(dropTruncatedTail(safeDecodeUri(input.title)));
   const haystack = `${decodedUrl} ${sanitizedTitle}`;
   const activeCategoryKeywords = input.state.enabledCategories.flatMap(
     (id) => PREDEFINED_CATEGORIES.find((c) => c.id === id)?.keywords ?? []

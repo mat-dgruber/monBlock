@@ -6,6 +6,7 @@ import {
   WindowsBrowserTabAdapter,
   WindowsBrowserWatcher,
   cleanBrowserTitle,
+  readWindowsDefaultBrowser,
   type ActiveTabSnapshot,
   type BrowserTabAdapter,
 } from '../../src/enforcers/windows-watcher.js';
@@ -94,7 +95,7 @@ describe('WindowsBrowserWatcher por título (W7)', () => {
     expect(adapter.redirects).toHaveLength(1);
   });
 
-  it('outra regra no mesmo navegador, dentro dos 10 s, redireciona normalmente', async () => {
+  it('outra regra no mesmo navegador, dentro do cooldown, redireciona normalmente', async () => {
     // Arrange
     const adapter = new Fake();
     const rules = { ...adult, keywords: ['cassino'] };
@@ -231,8 +232,9 @@ describe('WindowsBrowserWatcher por título (W7)', () => {
     adapter.tab = { browser: 'msedge', url: '', title: 'Pornhub videos — Microsoft​ Edge' };
     await watcher.inspectOnce(1000);
     adapter.tab = { browser: 'msedge', url: '', title: 'Pornhub videos e mais 1 página - Perfil 1 — Microsoft​ Edge' };
+    // Dentro do cooldown de 3 s (fase C): o título novo é a mesma regra, não abre outra aba.
     await watcher.inspectOnce(2500);
-    await watcher.inspectOnce(4000);
+    await watcher.inspectOnce(3900);
 
     // Assert
     expect(adapter.redirects).toHaveLength(1);
@@ -290,5 +292,155 @@ describe('WindowsBrowserTabAdapter com helper persistente (W6, W11a)', () => {
     await expect(adapter.redirectActiveTab('chrome', 'https://malicioso.example/')).rejects.toThrow(/URL de redirecionamento inválida/);
     await expect(adapter.redirectActiveTab('chrome', 'http://127.0.0.1:49152.evil.example/blocked')).rejects.toThrow(/URL de redirecionamento inválida/);
     expect(openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe('Cooldown de 3 s e limite de 3 redirecionamentos por minuto (plano 2026-11-29 v2, fase C)', () => {
+  const pornTab: ActiveTabSnapshot = { browser: 'dia', url: '', title: 'Free Porn Videos - Dia' };
+
+  it('a mesma regra volta a redirecionar depois de 3 s (página de bloqueio fechada com a aba original na frente)', async () => {
+    // Arrange
+    const adapter = new Fake();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act
+    await watcher.inspectOnce(1000);
+    await watcher.inspectOnce(3500); // 2,5 s depois: ainda no intervalo
+    await watcher.inspectOnce(4100); // 3,1 s depois: redireciona de novo
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(2);
+  });
+
+  /** Navegador em primeiro plano diferente do padrão: a página de bloqueio abre no outro e não vem para a frente. */
+  class FakeOtherDefault extends Fake {
+    isDefaultBrowser() {
+      return false;
+    }
+  }
+
+  it('navegador em primeiro plano não é o padrão: no máximo 3 redirecionamentos por minuto (sem enxurrada de abas)', async () => {
+    // Arrange: o título continua bloqueado, porque a aba nova abre no outro navegador.
+    const adapter = new FakeOtherDefault();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act: um ciclo a cada 3,1 s por 30 s.
+    for (let t = 0; t <= 30_000; t += 3100) await watcher.inspectOnce(t);
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(3);
+  });
+
+  it('navegador em primeiro plano é o padrão: sem limite, mesmo fechando a página em menos de 1 s (teste real no Dia)', async () => {
+    // Arrange: a vigia só vê a aba ruim, porque a página de bloqueio some antes do próximo ciclo.
+    const adapter = new (class extends Fake {
+      isDefaultBrowser() {
+        return true;
+      }
+    })();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act
+    for (let t = 0; t <= 30_000; t += 3100) await watcher.inspectOnce(t);
+
+    // Assert: um redirecionamento a cada ciclo depois do cooldown (10 ciclos em 30 s).
+    expect(adapter.redirects).toHaveLength(10);
+  });
+
+  it('navegador padrão desconhecido: sem limite (deixar a aba bloqueada à vista é pior que abas extras)', async () => {
+    // Arrange: o Fake não implementa isDefaultBrowser.
+    const adapter = new Fake();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act
+    for (let t = 0; t <= 30_000; t += 3100) await watcher.inspectOnce(t);
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(10);
+  });
+
+  it('o limite é por janela deslizante: depois de 1 minuto do primeiro, volta a redirecionar', async () => {
+    // Arrange
+    const adapter = new FakeOtherDefault();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act
+    for (const t of [0, 3100, 6200, 9300]) await watcher.inspectOnce(t);
+    const heldAfterThree = adapter.redirects.length;
+    await watcher.inspectOnce(60_100);
+
+    // Assert
+    expect(heldAfterThree).toBe(3);
+    expect(adapter.redirects).toHaveLength(4);
+  });
+
+  it('o limite é por regra: outra regra no mesmo minuto não fica presa', async () => {
+    // Arrange
+    const adapter = new FakeOtherDefault();
+    const rules = { ...adult, keywords: ['cassino'] };
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => rules });
+
+    // Act
+    adapter.tab = pornTab;
+    for (const t of [0, 3100, 6200, 9300]) await watcher.inspectOnce(t);
+    adapter.tab = { browser: 'dia', url: '', title: 'Melhor cassino online - Dia' };
+    await watcher.inspectOnce(9600);
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(4);
+  });
+});
+
+describe('Navegador padrão do Windows (para o limite de redirecionamentos)', () => {
+  it('lê o executável do comando de abertura do ProgId de https (Dia da Store)', () => {
+    // Arrange: saídas reais do reg.exe nesta máquina (pt-BR).
+    const userChoice = '\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice\r\n    ProgId    REG_SZ    AppX06t8cqx9d904cfge7fcsqyy8ctnn6t1s\r\n\r\n';
+    const command = '\r\nHKEY_CLASSES_ROOT\\AppX06t8cqx9d904cfge7fcsqyy8ctnn6t1s\\shell\\open\\command\r\n    (Padrão)    REG_SZ    "C:\\Program Files\\WindowsApps\\TheBrowserCompany.Dia_1.7.4.2_x64__ttt1ap7aakyb4\\Dia.exe"\r\n\r\n';
+    const reg = vi.fn((args: string[]) => (args[1].endsWith('UserChoice') ? userChoice : command));
+
+    // Act
+    const browser = readWindowsDefaultBrowser(reg);
+
+    // Assert
+    expect(browser).toBe('dia');
+    expect(reg).toHaveBeenCalledWith(['query', 'HKCR\\AppX06t8cqx9d904cfge7fcsqyy8ctnn6t1s\\shell\\open\\command', '/ve']);
+  });
+
+  it('comando com argumentos e sem aspas (Chrome: ... chrome.exe --single-argument %1)', () => {
+    const reg = (args: string[]) =>
+      args[1].endsWith('UserChoice')
+        ? '    ProgId    REG_SZ    ChromeHTML\r\n'
+        : '    (Default)    REG_SZ    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --single-argument %1\r\n';
+    expect(readWindowsDefaultBrowser(reg)).toBe('chrome');
+  });
+
+  it('erro no reg.exe ou saída inesperada: desconhecido (null)', () => {
+    expect(readWindowsDefaultBrowser(() => { throw new Error('ERRO'); })).toBeNull();
+    expect(readWindowsDefaultBrowser(() => 'nada aqui')).toBeNull();
+  });
+
+  it('o adaptador compara o navegador em primeiro plano com o padrão (cache de 60 s)', () => {
+    // Arrange
+    let now = 0;
+    const read = vi.fn(() => 'dia');
+    const adapter = new WindowsBrowserTabAdapter({ helper: { probe: async () => null }, defaultBrowser: read, now: () => now });
+
+    // Act / Assert
+    expect(adapter.isDefaultBrowser('dia')).toBe(true);
+    expect(adapter.isDefaultBrowser('chrome')).toBe(false);
+    expect(read).toHaveBeenCalledTimes(1);
+    now = 61_000;
+    adapter.isDefaultBrowser('dia');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('sem leitor ou leitura desconhecida: null', () => {
+    expect(new WindowsBrowserTabAdapter({ helper: { probe: async () => null } }).isDefaultBrowser('dia')).toBeNull();
+    expect(new WindowsBrowserTabAdapter({ helper: { probe: async () => null }, defaultBrowser: () => null }).isDefaultBrowser('dia')).toBeNull();
   });
 });
