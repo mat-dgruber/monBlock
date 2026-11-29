@@ -16,7 +16,7 @@
 ## Repositório
 
 - PR #24 (`feat/windows-f4` → `dev`): **merged** (`9ca095e`).
-- PR #25 (`dev` → `main`): aberto, com auto-merge ligado (merge quando o CI passar).
+- PR #25 (`dev` → `main`): **merged** pelo auto-merge depois do CI verde. `main` e `dev` estão em dia.
 - Commits nesta branch:
   - `2e4cf26` plano v2 + relatório S1;
   - commit WIP com o teste de corpus em vermelho.
