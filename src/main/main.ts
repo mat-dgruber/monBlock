@@ -429,6 +429,8 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
   ipcMain.handle('monblock:daemon-status', () => daemonClient.status);
+  // A versão exibida vem do app (package.json), não de um texto fixo no HTML.
+  ipcMain.handle('monblock:app-version', () => app.getVersion());
 
   // Reinstala o serviço abrindo o .pkg embutido no app (Fase 8); erro vira mensagem para a UI.
   ipcMain.handle('monblock:reinstall-service', async () => {
