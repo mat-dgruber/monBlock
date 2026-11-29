@@ -9,6 +9,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - DNS família nos navegadores (ADR-0017): com a categoria Adulto ativa, Chrome, Edge, Brave, Chromium, Vivaldi, Dia, Arc e Firefox usam DNS-over-HTTPS `secure` travado na Cloudflare for Families. Sites adultos fora das listas (caso real: `porndos.com`) deixam de carregar. Desligar a categoria (pelo Ajudante) volta o DoH para `off` e remove o template. No Windows, o drift acusa o valor que sobrar.
 - Categoria Adulto: palavras-chave explícitas em inglês (`porn`, `pornstar`, `blowjob`, `cumshot`, `creampie`, `milf` e plurais), validadas por um corpus de títulos com 0 falso positivo.
 
+### Alterado
+- Camada 3 no Windows: a página de bloqueio volta 3 s depois de fechada (antes 10 s), com no máximo 3 redirecionamentos por minuto por regra, para não abrir uma enxurrada de abas quando a aba nova não vem para a frente.
+
 ### Corrigido
 - Camada 3, títulos sem domínio: o título cru entrava de novo na avaliação e anulava a neutralização de contextos benignos ("seg a sex", "food porn"). A última palavra antes de reticências ("Pornography add…") não casa mais como palavra inteira.
 - Windows, Camada 2: o Dia e o Arc (The Browser Company) ignoram `Policies\Google\Chrome`; as listas agora também vão para `Policies\TheBrowserCompany\Dia` e `\Arc`. Caso real: `de.pornhub.org` abria no Dia, porque o hosts não cobre subdomínios. O Dia só aplica uma chave nova depois de reiniciar.

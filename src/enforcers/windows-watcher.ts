@@ -124,8 +124,15 @@ export interface WindowsBrowserWatcherOptions {
   adapter: BrowserTabAdapter;
   getRules: () => RuleEngineState;
   debounceMs?: number;
-  /** Mesma aba/título não redireciona de novo antes disso (anti-loop). Padrão 10 s. */
+  /** Mesma regra não redireciona de novo antes disso (anti-loop). Padrão 3 s (plano 2026-11-29 v2, fase C). */
   redirectCooldownMs?: number;
+  /**
+   * No máximo N redirecionamentos por regra numa janela deslizante (padrão 3 por 60 s): se a aba nova não
+   * vier para a frente (navegador padrão diferente), o título continua bloqueado e o cooldown curto abriria
+   * uma aba a cada ciclo.
+   */
+  maxRedirectsPerWindow?: number;
+  redirectWindowMs?: number;
   initialGrants?: CompatibleTemporaryGrant[];
 }
 
@@ -141,11 +148,16 @@ export class WindowsBrowserWatcher {
   private lastCheckedKey = '';
   private lastCheckedAtMs = -Infinity;
   private readonly redirectCooldownMs: number;
-  private readonly lastRedirectAt = new Map<string, number>();
+  private readonly maxRedirectsPerWindow: number;
+  private readonly redirectWindowMs: number;
+  /** Horários dos redirecionamentos feitos, por regra (o último é o do cooldown). */
+  private readonly redirectHistory = new Map<string, number[]>();
 
   constructor(options: WindowsBrowserWatcherOptions) {
     this.adapter = options.adapter;
-    this.redirectCooldownMs = options.redirectCooldownMs ?? 10_000;
+    this.redirectCooldownMs = options.redirectCooldownMs ?? 3_000;
+    this.maxRedirectsPerWindow = options.maxRedirectsPerWindow ?? 3;
+    this.redirectWindowMs = options.redirectWindowMs ?? 60_000;
     this.getRules = options.getRules;
     this.debounceMs = options.debounceMs ?? 150;
 
@@ -308,14 +320,19 @@ export class WindowsBrowserWatcher {
     return { blocked: true, browser: tab.browser, redirectUrl, reason, ruleLabel };
   }
 
-  /** Anti-loop: o navegador pode manter o título por um tempo depois do redirecionamento. */
+  /**
+   * Anti-loop: o navegador pode manter o título por um tempo depois do redirecionamento (cooldown), e uma
+   * aba nova que não vem para a frente deixaria o título bloqueado em primeiro plano (limite por janela).
+   */
   private async redirectOnce(key: string, browser: string, url: string, nowMs: number): Promise<void> {
-    const last = this.lastRedirectAt.get(key);
+    const recent = (this.redirectHistory.get(key) ?? []).filter((t) => nowMs - t < this.redirectWindowMs);
+    const last = recent[recent.length - 1];
     if (last !== undefined && nowMs - last < this.redirectCooldownMs) return;
-    // Só conta o intervalo se abriu de fato: se o openExternal falhar, o próximo ciclo tenta de novo.
+    if (recent.length >= this.maxRedirectsPerWindow) return;
+    // Só conta se abriu de fato: se o openExternal falhar, o próximo ciclo tenta de novo.
     const opened = await this.adapter.redirectActiveTab(browser, url);
     if (opened === false) return;
-    if (this.lastRedirectAt.size > 200) this.lastRedirectAt.clear();
-    this.lastRedirectAt.set(key, nowMs);
+    if (this.redirectHistory.size > 200) this.redirectHistory.clear();
+    this.redirectHistory.set(key, [...recent, nowMs]);
   }
 }

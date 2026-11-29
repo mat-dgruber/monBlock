@@ -94,7 +94,7 @@ describe('WindowsBrowserWatcher por título (W7)', () => {
     expect(adapter.redirects).toHaveLength(1);
   });
 
-  it('outra regra no mesmo navegador, dentro dos 10 s, redireciona normalmente', async () => {
+  it('outra regra no mesmo navegador, dentro do cooldown, redireciona normalmente', async () => {
     // Arrange
     const adapter = new Fake();
     const rules = { ...adult, keywords: ['cassino'] };
@@ -231,8 +231,9 @@ describe('WindowsBrowserWatcher por título (W7)', () => {
     adapter.tab = { browser: 'msedge', url: '', title: 'Pornhub videos — Microsoft​ Edge' };
     await watcher.inspectOnce(1000);
     adapter.tab = { browser: 'msedge', url: '', title: 'Pornhub videos e mais 1 página - Perfil 1 — Microsoft​ Edge' };
+    // Dentro do cooldown de 3 s (fase C): o título novo é a mesma regra, não abre outra aba.
     await watcher.inspectOnce(2500);
-    await watcher.inspectOnce(4000);
+    await watcher.inspectOnce(3900);
 
     // Assert
     expect(adapter.redirects).toHaveLength(1);
@@ -290,5 +291,69 @@ describe('WindowsBrowserTabAdapter com helper persistente (W6, W11a)', () => {
     await expect(adapter.redirectActiveTab('chrome', 'https://malicioso.example/')).rejects.toThrow(/URL de redirecionamento inválida/);
     await expect(adapter.redirectActiveTab('chrome', 'http://127.0.0.1:49152.evil.example/blocked')).rejects.toThrow(/URL de redirecionamento inválida/);
     expect(openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe('Cooldown de 3 s e limite de 3 redirecionamentos por minuto (plano 2026-11-29 v2, fase C)', () => {
+  const pornTab: ActiveTabSnapshot = { browser: 'dia', url: '', title: 'Free Porn Videos - Dia' };
+
+  it('a mesma regra volta a redirecionar depois de 3 s (página de bloqueio fechada com a aba original na frente)', async () => {
+    // Arrange
+    const adapter = new Fake();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act
+    await watcher.inspectOnce(1000);
+    await watcher.inspectOnce(3500); // 2,5 s depois: ainda no intervalo
+    await watcher.inspectOnce(4100); // 3,1 s depois: redireciona de novo
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(2);
+  });
+
+  it('no máximo 3 redirecionamentos por minuto por regra: sem enxurrada de abas', async () => {
+    // Arrange: o título continua bloqueado (ex.: navegador padrão diferente, a aba nova não vem para a frente).
+    const adapter = new Fake();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act: um ciclo a cada 3,1 s por 30 s.
+    for (let t = 0; t <= 30_000; t += 3100) await watcher.inspectOnce(t);
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(3);
+  });
+
+  it('o limite é por janela deslizante: depois de 1 minuto do primeiro, volta a redirecionar', async () => {
+    // Arrange
+    const adapter = new Fake();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act
+    for (const t of [0, 3100, 6200, 9300]) await watcher.inspectOnce(t);
+    const heldAfterThree = adapter.redirects.length;
+    await watcher.inspectOnce(60_100);
+
+    // Assert
+    expect(heldAfterThree).toBe(3);
+    expect(adapter.redirects).toHaveLength(4);
+  });
+
+  it('o limite é por regra: outra regra no mesmo minuto não fica presa', async () => {
+    // Arrange
+    const adapter = new Fake();
+    const rules = { ...adult, keywords: ['cassino'] };
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => rules });
+
+    // Act
+    adapter.tab = pornTab;
+    for (const t of [0, 3100, 6200, 9300]) await watcher.inspectOnce(t);
+    adapter.tab = { browser: 'dia', url: '', title: 'Melhor cassino online - Dia' };
+    await watcher.inspectOnce(9600);
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(4);
   });
 });
