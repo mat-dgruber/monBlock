@@ -291,3 +291,15 @@ vibradores,eróticos
 vibrador,comprar
 dildo,comprar
 masturbador,masculino
+# Termos explicitos em ingles (plano 2026-11-29 v2, fase A). Sem fuck*, pussy, "anal sex", "sex,videos": falso positivo no corpus.
+porn
+porns
+pornstar
+pornstars
+blowjob
+blowjobs
+cumshot
+cumshots
+creampie
+milf
+milfs
