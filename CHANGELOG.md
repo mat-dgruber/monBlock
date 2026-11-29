@@ -5,7 +5,12 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+### Adicionado
+- DNS família nos navegadores (ADR-0017): com a categoria Adulto ativa, Chrome, Edge, Brave, Chromium, Vivaldi, Dia, Arc e Firefox usam DNS-over-HTTPS `secure` travado na Cloudflare for Families. Sites adultos fora das listas (caso real: `porndos.com`) deixam de carregar. Desligar a categoria (pelo Ajudante) volta o DoH para `off` e remove o template. No Windows, o drift acusa o valor que sobrar.
+- Categoria Adulto: palavras-chave explícitas em inglês (`porn`, `pornstar`, `blowjob`, `cumshot`, `creampie`, `milf` e plurais), validadas por um corpus de títulos com 0 falso positivo.
+
 ### Corrigido
+- Camada 3, títulos sem domínio: o título cru entrava de novo na avaliação e anulava a neutralização de contextos benignos ("seg a sex", "food porn"). A última palavra antes de reticências ("Pornography add…") não casa mais como palavra inteira.
 - Windows, Camada 2: o Dia e o Arc (The Browser Company) ignoram `Policies\Google\Chrome`; as listas agora também vão para `Policies\TheBrowserCompany\Dia` e `\Arc`. Caso real: `de.pornhub.org` abria no Dia, porque o hosts não cobre subdomínios. O Dia só aplica uma chave nova depois de reiniciar.
 - Windows, Camada 3: o app ficava fechado depois de um upgrade silencioso. A tarefa `monBlock\App` abre o app no logon e a cada 5 min, e é disparada na instalação. Uma instância já aberta ignora o `--hidden`. A desinstalação apaga a tarefa primeiro.
 

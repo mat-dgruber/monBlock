@@ -19,3 +19,5 @@
 | [0013](0013-fundacao-arquitetural-multiplataforma-linux-windows.md) | **Fundação Arquitetural Multiplataforma (Linux & Windows) com Fábrica Abstrata de Imposição e Layout de Sistema** | `Aprovada` | 2026-11-18 |
 | [0014](0014-politicas-corporativas-e-imposicao-no-linux.md) | **Políticas Corporativas de Navegadores e Imposição de Sistema no Linux (systemd, chattr e Drop-in JSON)** | `Aprovada` | 2026-11-18 |
 | [0015](0015-politicas-corporativas-e-imposicao-no-windows.md) | **Políticas Corporativas de Navegadores e Imposição de Sistema no Windows (Registro HKLM, icacls e Windows Service)** | `Aprovada` | 2026-11-18 |
+| [0016](0016-servico-ipc-e-correcoes-do-suporte-windows.md) | **Serviço, IPC e Correções do Suporte Windows** | `Aprovada` | 2026-11-27 |
+| [0017](0017-dns-familia-cloudflare-nos-navegadores.md) | **DNS Família (Cloudflare for Families) por Política nos Navegadores com a Categoria Adulto Ativa** | `Implementada` | 2026-11-29 |

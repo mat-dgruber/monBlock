@@ -26,6 +26,7 @@ function fakeRegistryFrom(manifestRules: ProtectionRuleset, mutate?: (out: Map<s
     blockedDomains: manifestRules.blockedDomains,
     allowlistDomains: manifestRules.allowlistDomains,
     lockIncognito: manifestRules.lockIncognito,
+    familyDns: manifestRules.enabledCategories.includes('adult'),
   });
   const byRoot = new Map<string, string>();
   for (const root of [...WINDOWS_CHROMIUM_REGISTRY_KEYS, WINDOWS_FIREFOX_REGISTRY_KEY]) {
@@ -364,5 +365,150 @@ describe('parseRegQueryOutput (saída real do reg.exe, pt-BR)', () => {
       ])
     );
     expect(parsed.get('HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\URLBlocklist')?.get('1')).toEqual({ type: 'REG_SZ', data: 'example.com' });
+  });
+});
+
+describe('DNS família (plano 2026-11-29 v2, fase B): DoH secure com a Cloudflare Family quando Adulto está ativo', () => {
+  const TEMPLATE = 'https://family.cloudflare-dns.com/dns-query';
+  const section = (manifest: string, key: string): string =>
+    manifest.split(`[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\${key}]`)[1]?.split('\r\n\r\n')[0] ?? '';
+
+  it('ligado: DnsOverHttpsMode=secure e o template em todas as raízes Chromium (inclui Dia)', () => {
+    // Act
+    const manifest = generateWindowsRegistryManifest({ blockedDomains: [], allowlistDomains: [], lockIncognito: true, familyDns: true });
+
+    // Assert
+    for (const key of ['Google\\Chrome', 'Microsoft\\Edge', 'TheBrowserCompany\\Dia', 'BraveSoftware\\Brave']) {
+      expect(section(manifest, key)).toContain('"DnsOverHttpsMode"="secure"');
+      expect(section(manifest, key)).toContain(`"DnsOverHttpsTemplates"="${TEMPLATE}"`);
+    }
+  });
+
+  it('ligado: Firefox com DoH travado na Cloudflare Family e sem fallback', () => {
+    // Act
+    const manifest = generateWindowsRegistryManifest({ blockedDomains: [], allowlistDomains: [], lockIncognito: true, familyDns: true });
+
+    // Assert
+    const ff = section(manifest, 'Mozilla\\Firefox\\DNSOverHTTPS');
+    expect(ff).toContain('"Enabled"=dword:00000001');
+    expect(ff).toContain('"Locked"=dword:00000001');
+    expect(ff).toContain(`"ProviderURL"="${TEMPLATE}"`);
+    expect(ff).toContain('"Fallback"=dword:00000000');
+  });
+
+  it('desligado: DoH off e o template removido no .reg ("valor"=-), para o rollback valer', () => {
+    // Act
+    const manifest = generateWindowsRegistryManifest({ blockedDomains: [], allowlistDomains: [], lockIncognito: true, familyDns: false });
+
+    // Assert
+    expect(section(manifest, 'Google\\Chrome')).toContain('"DnsOverHttpsMode"="off"');
+    expect(section(manifest, 'Google\\Chrome')).toContain('"DnsOverHttpsTemplates"=-');
+    const ff = section(manifest, 'Mozilla\\Firefox\\DNSOverHTTPS');
+    expect(ff).toContain('"Enabled"=dword:00000000');
+    expect(ff).toContain('"ProviderURL"=-');
+    expect(ff).toContain('"Fallback"=-');
+    expect(manifest).not.toContain(TEMPLATE);
+  });
+
+  it('o padrão (sem familyDns) é desligado', () => {
+    expect(generateWindowsRegistryManifest({ blockedDomains: [], allowlistDomains: [], lockIncognito: false })).toContain('"DnsOverHttpsTemplates"=-');
+  });
+
+  /**
+   * Registro simulado a partir do `.reg` que o enforcer gravou (o que o `reg import` deixaria): inclui as
+   * listas efetivas da categoria Adulto, que o `fakeRegistryFrom` não conhece. `"nome"=-` não cria valor.
+   */
+  const setup = (r: ProtectionRuleset, mutate?: (m: Map<string, string>) => void) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'win-doh-'));
+    const regFile = path.join(dir, 'p.reg');
+    const enforcer = new WindowsPlatformEnforcer({
+      hostsPath: path.join(dir, 'hosts'),
+      regFilePath: regFile,
+      flushDns: false,
+      commandExecutor: () => undefined,
+      registryReader: (key) => {
+        const byKey = new Map<string, string[]>();
+        let current: string[] | undefined;
+        for (const line of fs.readFileSync(regFile, 'utf8').split('\r\n')) {
+          const header = /^\[(HKEY_[^\]]+)\]$/.exec(line);
+          if (header) {
+            current = [header[1]];
+            byKey.set(header[1].replace(/^HKEY_LOCAL_MACHINE\\/, 'HKLM\\'), current);
+            continue;
+          }
+          const sz = /^"(.+)"="(.*)"$/.exec(line);
+          const dw = /^"(.+)"=dword:([0-9a-f]{8})$/.exec(line);
+          if (current && sz) current.push(`    ${sz[1]}    REG_SZ    ${sz[2]}`);
+          else if (current && dw) current.push(`    ${dw[1]}    REG_DWORD    0x${Number.parseInt(dw[2], 16).toString(16)}`);
+        }
+        const out = new Map<string, string>();
+        for (const root of [...WINDOWS_CHROMIUM_REGISTRY_KEYS, WINDOWS_FIREFOX_REGISTRY_KEY]) {
+          const blocks = [...byKey.entries()].filter(([k]) => k === root || k.startsWith(`${root}\\`)).map(([, l]) => l.join('\r\n'));
+          out.set(root, `\r\n${blocks.join('\r\n\r\n')}\r\n`);
+        }
+        mutate?.(out);
+        return out.get(key) ?? '';
+      },
+    });
+    return { enforcer, dir };
+  };
+  const chrome = 'HKLM\\SOFTWARE\\Policies\\Google\\Chrome';
+
+  it('a categoria Adulto liga o DNS família no .reg gerado pelo enforcer', async () => {
+    // Arrange
+    const adult: ProtectionRuleset = { ...rules, enabledCategories: ['adult'] };
+    const { enforcer, dir } = setup(adult);
+
+    // Act
+    await enforcer.applyWebRules(adult);
+
+    // Assert
+    expect(fs.readFileSync(path.join(dir, 'p.reg'), 'utf8')).toContain(`"DnsOverHttpsTemplates"="${TEMPLATE}"`);
+    expect(enforcer.verifyApplied(adult)).toEqual([]);
+  });
+
+  it('Adulto desligado e o template ainda no Registro: drift (o valor tem de estar ausente)', async () => {
+    // Arrange
+    const { enforcer } = setup(rules, (m) => {
+      m.set(chrome, m.get(chrome)!.replace('\r\n    DnsOverHttpsMode', `\r\n    DnsOverHttpsTemplates    REG_SZ    ${TEMPLATE}\r\n    DnsOverHttpsMode`));
+    });
+
+    // Act
+    await enforcer.applyWebRules(rules);
+
+    // Assert
+    expect(enforcer.verifyApplied(rules)).toContain(`registry:${chrome}`);
+  });
+
+  it('Adulto ligado e alguém trocou o DoH para off: drift', async () => {
+    // Arrange
+    const adult: ProtectionRuleset = { ...rules, enabledCategories: ['adult'] };
+    const { enforcer } = setup(adult, (m) => m.set(chrome, m.get(chrome)!.replace('REG_SZ    secure', 'REG_SZ    off')));
+
+    // Act
+    await enforcer.applyWebRules(adult);
+
+    // Assert
+    expect(enforcer.verifyApplied(adult)).toContain(`registry:${chrome}`);
+  });
+
+  it('a limpeza (W12) apaga também o DnsOverHttpsTemplates e o DNSOverHTTPS do Firefox', async () => {
+    // Arrange
+    const calls: string[] = [];
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'win-doh-clean-'));
+    const enforcer = new WindowsPlatformEnforcer({
+      hostsPath: path.join(dir, 'hosts'),
+      regFilePath: path.join(dir, 'p.reg'),
+      flushDns: false,
+      commandExecutor: (cmd, args) => void calls.push(`${cmd} ${args.join(' ')}`),
+      registryReader: () => null,
+    });
+
+    // Act
+    await enforcer.restoreSystemCleanState();
+
+    // Assert
+    for (const root of WINDOWS_CHROMIUM_REGISTRY_KEYS) expect(calls).toContain(`reg delete ${root} /v DnsOverHttpsTemplates /f`);
+    expect(calls).toContain(`reg delete ${WINDOWS_FIREFOX_REGISTRY_KEY}\\DNSOverHTTPS /f`);
   });
 });

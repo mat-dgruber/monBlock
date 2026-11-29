@@ -35,14 +35,17 @@ describe('LinuxPlatformEnforcer: Imposição de Sistema e Políticas no Linux (A
     expect(chromiumPolicy.URLBlocklist).toBeInstanceOf(Array);
     expect(chromiumPolicy.URLBlocklist).toContain('custom-distraction.com');
     expect(chromiumPolicy.URLAllowlist).toContain('work-safe.org');
-    expect(chromiumPolicy.DnsOverHttpsMode).toBe('off');
+    // Categoria Adulto ativa liga o DNS família (plano 2026-11-29 v2, fase B).
+    expect(chromiumPolicy.DnsOverHttpsMode).toBe('secure');
+    expect(chromiumPolicy.DnsOverHttpsTemplates).toBe('https://family.cloudflare-dns.com/dns-query');
     expect(chromiumPolicy.IncognitoModeAvailability).toBe(1);
 
     const firefoxPolicy = JSON.parse(artifacts.firefoxPolicyJson);
     expect(firefoxPolicy.policies.WebsiteFilter.Block).toBeInstanceOf(Array);
     expect(firefoxPolicy.policies.WebsiteFilter.Block).toContain('*://*.custom-distraction.com/*');
     expect(firefoxPolicy.policies.WebsiteFilter.Exceptions).toContain('*://*.work-safe.org/*');
-    expect(firefoxPolicy.policies.DNSOverHTTPS.Enabled).toBe(false);
+    expect(firefoxPolicy.policies.DNSOverHTTPS.Enabled).toBe(true);
+    expect(firefoxPolicy.policies.DNSOverHTTPS.Fallback).toBe(false);
     expect(firefoxPolicy.policies.DNSOverHTTPS.Locked).toBe(true);
     expect(firefoxPolicy.policies.DisablePrivateBrowsing).toBe(true);
   });
