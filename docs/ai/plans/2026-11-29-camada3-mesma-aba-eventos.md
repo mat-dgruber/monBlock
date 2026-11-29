@@ -1,7 +1,10 @@
 # Plano: página de bloqueio na mesma aba + detecção imediata (Camada 3 no Windows)
 
 - **Data:** 2026-11-29
-- **Status:** APROVADO em 2026-11-29 (/plan-criticize: 5/100). Fase atual: spikes S2/S3; a implementação depende do portão de decisão (seção 4).
+- **Status:**
+  - v1 APROVADO em 2026-11-29 (spikes);
+  - portão decidido pelo usuário: **caminho A1** (relatório `2026-11-29-spikes-mesma-aba.md`);
+  - **v2 (seção 10) PROPOSTA**, aguarda /plan-criticize e aprovação.
 - **Origem:**
   - pedido do usuário: "a página de bloqueio na mesma aba, assim sai o conteúdo da aba com site bloqueado";
   - item adiado do plano `2026-11-29-dns-familia-palavras-chave.md` (fases C/D da v1, cortadas pelo goldfish-critic).
@@ -166,3 +169,81 @@ Relatório dos spikes → escolha com o usuário: B, A ou nenhuma (fica como est
 - Firefox (WebExtension própria e política diferente): fica para depois do caminho escolhido.
 - macOS e Linux: a Camada 3 do macOS já navega na mesma aba por AppleScript.
 - Assinatura Authenticode do instalador.
+
+---
+
+## 10. v2: caminho A1 (UI Automation, sem digitar texto)
+
+Escolha do usuário no portão (2026-11-29). O A1 faz três coisas:
+
+1. lê a **URL real** por UIA em todos os navegadores Chromium;
+2. troca a página **na mesma aba** onde a barra aceita `SetValue`: Chrome, Edge e Brave;
+3. no Dia (barra sem `ValuePattern`) e em qualquer falha, mantém a **aba nova** (`openExternal`) com o cooldown de 3 s.
+
+Sem detecção por evento (S4): a consulta de 1,5 s continua. Isso é YAGNI até haver evidência de que o atraso importa.
+
+### 10.1 Correção honesta sobre "sem teclas"
+
+O `ValuePattern.SetValue` **escreve** o endereço na barra, mas **não navega**: no S2 a navegação veio de **um Enter** enviado depois.
+
+O A1 não digita texto (o `SetValue` não passa pelo teclado), mas **envia uma única tecla Enter**, só se todas as travas abaixo passarem, conferidas no próprio helper, imediatamente antes:
+
+- a janela em primeiro plano é o mesmo `hwnd` da detecção, e o processo é `chrome`, `msedge` ou `brave`;
+- o elemento com foco (`AutomationElement.FocusedElement`) é a própria barra em que o `SetValue` foi feito, e o valor dela é exatamente a URL de bloqueio;
+- nenhuma entrada do usuário (teclado ou mouse) nos últimos 300 ms (`GetLastInputInfo`);
+- o processo do navegador não está elevado. Com UIPI o `SendInput` falharia em silêncio; detectar e cair no `openExternal`.
+
+O Enter sai por `SendInput` (uma tecla, `VK_RETURN`). Se qualquer trava falhar, nada é enviado e vale a aba nova.
+
+**Janela residual:** o foco pode mudar entre a última conferência e o `SendInput` (microssegundos). O pior caso é um Enter na barra de outro navegador Chromium da lista, ou em outro app. Esse risco é aceito no A1. A alternativa sem nenhuma tecla é o caminho B.
+
+### 10.2 Implementação (TDD, um commit por passo)
+
+0. **Pré-requisito: custo da acessibilidade** (pendência do S2).
+   - Medir CPU e memória do Chrome e do Dia ociosos, com perfil estável, por 60 s sem cliente UIA e 60 s com uma leitura a cada 1,5 s.
+   - **Go:** ≤ +5% de CPU de um núcleo e ≤ +15% de memória.
+   - **No-go:** ler a URL só quando o título da janela muda (o helper já tem o título), e não a cada consulta. Se nem isso couber, o A1 para e volto com os números.
+   - Também conferir se Chrome, Edge e Brave expõem a URL completa (com esquema) pelo `Document`, como o Dia. Se sim, a leitura usa o `Document` em todos: o texto da barra pode ser o que a pessoa está digitando, não a URL.
+1. **Helper (`windows-foreground-helper.ts`, script PowerShell constante).**
+   - `probe` devolve `{proc, title, hwnd, url?}`.
+   - `url` vem do `Document` (ou da barra, conforme o passo 0), com timeout interno de 300 ms. Passou disso, sai sem URL e a avaliação segue pelo título.
+   - A URL só existe em memória no app: nunca em log, telemetria ou arquivo.
+2. **Comando `navigate`.**
+   - Formato `navigate <hwnd> <url>`, com uma resposta `{"ok":true|false,"why":...}`; o protocolo continua um pedido → uma resposta, sem multiplexar.
+   - Validação **no PowerShell**:
+     - URL começa com `http://127.0.0.1:49152/blocked?`, sem `"`, CR ou LF, ≤ 2048 caracteres;
+     - `hwnd` igual ao último `probe`;
+     - as travas da seção 10.1.
+   - Ação: `SetFocus` + `SetValue` + conferências + Enter. Depois, 1 s esperando o `Document` virar a página de bloqueio.
+     - Confirmou: `ok: true`.
+     - Não confirmou: `ok: false`. O app cai no `openExternal`.
+3. **Adaptador e vigia.**
+   - `WindowsBrowserTabAdapter` passa a devolver a `url` e ganha `redirectActiveTab` em dois passos: `navigate` para chrome, msedge e brave; `openExternal` para os demais ou em falha.
+   - O `WindowsBrowserWatcher` avalia pela URL quando ela vem (regras de domínio, categorias, allowlist e grants por domínio), e pelo título quando não vem.
+   - A chave do cooldown e o limite por navegador padrão continuam como estão.
+4. **Interruptor:** opção `sameTab` no adaptador, ligada por padrão depois do teste real. Desligada = só `openExternal`.
+5. **Testes.**
+   - Unitários:
+     - protocolo do helper (`probe` com `url`, `navigate` aceito ou recusado);
+     - o adaptador escolhe `navigate` ou `openExternal` por navegador e por falha;
+     - a vigia avalia pela URL quando ela vem;
+     - a URL nunca aparece no log de auditoria.
+   - Teste real nesta máquina:
+     - Chrome, Edge e Brave: domínio bloqueado → página de bloqueio na mesma aba; nenhuma aba extra; fechar = sai do site;
+     - Dia: aba nova, como hoje;
+     - domínio fora do título (ex.: uma busca que só bloqueia pela URL) passa a ser pego;
+     - digitando na barra durante a detecção: não envia o Enter e cai na aba nova.
+
+### 10.3 Critérios de aceite do A1 (substituem os da seção 2 para este caminho)
+
+- **Dado** um domínio bloqueado aberto no Chrome, no Edge ou no Brave (navegador padrão ou não), **então** a página de bloqueio aparece **na mesma aba**, em ≤ 1,5 s + 1 s, e não sobra aba com o conteúdo.
+- **Dado** o Dia, **então** continua a aba nova com cooldown de 3 s (comportamento atual).
+- **Dado** um domínio bloqueado que **não aparece no título**, **então** a vigia o pega pela URL lida por UIA (Chrome, Edge, Brave e Dia).
+- **Dado** qualquer trava da seção 10.1 falhando, **então** nenhuma tecla é enviada e vale a aba nova.
+- **Dado** o log de auditoria, **então** ele contém só navegador e regra/domínio, nunca a URL.
+
+### 10.4 Rollback
+
+- Cada passo é um commit revertível.
+- `sameTab=false` volta ao `openExternal`.
+- Sem a leitura da URL (timeout ou erro), a vigia avalia pelo título, como hoje.
