@@ -1,7 +1,7 @@
 # Plano v2: correções do /review max (bloqueadores + importantes de segurança e confiabilidade)
 
 - **Data:** 2026-11-29
-- **Status:** PROPOSTO v2. O /plan-criticize deu 0/100 na v1, e o goldfish-critic deu NÃO APTO na v1; esta versão incorpora os achados dele. Aguarda aprovação.
+- **Status:** APROVADO v2 em 2026-11-29. O /plan-criticize deu 0/100; o goldfish-critic deu NÃO APTO na v1, e os achados dele foram incorporados nesta versão.
 - **Origem:** `docs/ai/reports/2026-11-29-review-max-sistema.md`. 3 bloqueadores confirmados e 18 importantes.
 - **Branches:** uma por fase (`fix/b1-entrada-mutate`, `fix/b3-cofres`, `feat/b2-canal-autenticado`, `fix/seguranca-importantes`, `fix/confiabilidade`), cada uma com PR para `dev`, CI obrigatório e auto-merge.
 
