@@ -105,8 +105,19 @@ sock.destroy();
   # 4. W21: o verificador, como usuario comum, reconhece o servico real.
   $check = Join-Path $installDir 'pipe-server-check.ps1'
   $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $null = AsUser $ps @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', "& '$check' -PipeName monblockd | Set-Content '$work\w21-real.json'")
-  Check 'w21.servico_real' ((Get-Content "$work\w21-real.json" -Raw) -match '"verified":\s*true') (Get-Content "$work\w21-real.json" -Raw)
+  # Um .ps1 proprio, rodado com -File: passar um -Command com espacos e '|' pelo Start-Process -Credential
+  # do PowerShell 5.1 e fragil. Grava a saida, os erros e o codigo de saida para diagnostico.
+  $runCheck = Join-Path $work 'run-check.ps1'
+  @"
+param([string]`$Out)
+try { `$r = & '$check' -PipeName monblockd 2>&1 | Out-String; Set-Content -Path `$Out -Value `$r } catch { Set-Content -Path `$Out -Value ('ERRO ' + `$_.Exception.Message) }
+"@ | Set-Content -Encoding utf8 $runCheck
+  function W21AsUser([string]$out) {
+    $code = AsUser $ps @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $runCheck, '-Out', $out)
+    if (Test-Path $out) { return (Get-Content $out -Raw) } else { return "sem saida (codigo $code)" }
+  }
+  $w21 = W21AsUser "$work\w21-real.json"
+  Check 'w21.servico_real' ($w21 -match '"verified":\s*true') $w21
 
   # 5. taskkill no daemon: volta em <= 15 s (WinSW + acoes de falha do SCM).
   $old = DaemonPid
@@ -120,8 +131,8 @@ sock.destroy();
   "import net from 'node:net'; net.createServer(() => {}).listen('\\\\.\\pipe\\monblockd'); setTimeout(() => process.exit(0), 60000);" | Set-Content -Encoding utf8 $imp
   $impProc = AsUser $node @("`"$imp`"") -NoWait
   $null = WaitFor { PipeUp } 15
-  $null = AsUser $ps @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', "& '$check' -PipeName monblockd | Set-Content '$work\w21-imp.json'")
-  Check 'w21.impostor_recusado' ((Get-Content "$work\w21-imp.json" -Raw) -match '"verified":\s*false') (Get-Content "$work\w21-imp.json" -Raw)
+  $w21imp = W21AsUser "$work\w21-imp.json"
+  Check 'w21.impostor_recusado' ($w21imp -match '"verified":\s*false') $w21imp
   Get-Process -Id $impProc.Id -ErrorAction SilentlyContinue | Stop-Process -Force
   $null = WaitFor { -not (PipeUp) } 10
   Start-Service monblockd
