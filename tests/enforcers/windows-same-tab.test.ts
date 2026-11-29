@@ -127,14 +127,49 @@ describe('WindowsBrowserTabAdapter: mesma aba (A1)', () => {
     }
   });
 
-  it('navigate recusado (trava, foco mudou, digitação, UIPI): cai na aba nova', async () => {
-    const { src } = source({ proc: 'chrome', title: 'Apostas', hwnd: '77' }, { ok: false, why: 'focus-changed' });
+  it('recusa passageira (digitação recente): não abre aba nova; tenta a mesma aba de novo no próximo ciclo (teste real no Brave)', async () => {
+    // Arrange: 1ª tentativa recusada porque a pessoa acabou de apertar Enter; a 2ª passa.
+    const navigate = vi.fn().mockResolvedValueOnce({ ok: false, why: 'user-input' }).mockResolvedValueOnce({ ok: true });
+    const src: ForegroundSource = { probe: async () => ({ proc: 'brave', title: 'pornhub.com - Brave', hwnd: '77' }), navigate };
     const openExternal = vi.fn(async () => {});
     const adapter = new WindowsBrowserTabAdapter({ helper: src, openExternal });
     await adapter.getActiveTab();
 
-    expect(await adapter.redirectActiveTab('chrome', BLOCK_URL)).toBe(true);
-    expect(openExternal).toHaveBeenCalledWith(BLOCK_URL);
+    // Act
+    const first = await adapter.redirectActiveTab('brave', BLOCK_URL);
+    const second = await adapter.redirectActiveTab('brave', BLOCK_URL);
+
+    // Assert
+    expect(first).toBe(false);
+    expect(second).toBe('same-tab');
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('recusas passageiras seguidas: na 3ª tentativa cai na aba nova (a página de bloqueio não pode ficar sem aparecer)', async () => {
+    const { src } = source({ proc: 'chrome', title: 'Apostas', hwnd: '77' }, { ok: false, why: 'guard' });
+    const openExternal = vi.fn(async () => {});
+    const adapter = new WindowsBrowserTabAdapter({ helper: src, openExternal });
+    await adapter.getActiveTab();
+
+    const results = [
+      await adapter.redirectActiveTab('chrome', BLOCK_URL),
+      await adapter.redirectActiveTab('chrome', BLOCK_URL),
+      await adapter.redirectActiveTab('chrome', BLOCK_URL),
+    ];
+
+    expect(results).toEqual([false, false, true]);
+    expect(openExternal).toHaveBeenCalledTimes(1);
+  });
+
+  it('recusa definitiva (sem UIA, navegador fora da lista, helper indisponível): aba nova na hora', async () => {
+    for (const why of ['no-uia', 'browser', 'unavailable', 'invalid']) {
+      const { src } = source({ proc: 'chrome', title: 'Apostas', hwnd: '77' }, { ok: false, why });
+      const openExternal = vi.fn(async () => {});
+      const adapter = new WindowsBrowserTabAdapter({ helper: src, openExternal });
+      await adapter.getActiveTab();
+      expect(await adapter.redirectActiveTab('chrome', BLOCK_URL)).toBe(true);
+      expect(openExternal).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('Dia (barra sem ValuePattern): aba nova, sem tentar navigate', async () => {
@@ -181,7 +216,7 @@ describe('Limite de redirecionamentos só conta aba nova (teste real no Brave, 2
   });
 
   it('quando cai na aba nova (navigate recusado) num navegador fora do padrão, o limite de 3 por minuto continua', async () => {
-    const { src } = source({ proc: 'brave', title: 'pornhub.com - Brave', hwnd: '5', url: 'https://pornhub.com/' }, { ok: false, why: 'guard' });
+    const { src } = source({ proc: 'brave', title: 'pornhub.com - Brave', hwnd: '5', url: 'https://pornhub.com/' }, { ok: false, why: 'no-uia' });
     const openExternal = vi.fn(async () => {});
     const adapter = new WindowsBrowserTabAdapter({ helper: src, openExternal, defaultBrowser: () => 'dia' });
     const adult: RuleEngineState = { enabledCategories: ['adult'], blockedDomains: [], allowlistDomains: [], keywords: [], lockIncognito: false };

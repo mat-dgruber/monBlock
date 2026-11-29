@@ -59,6 +59,9 @@ export interface ForegroundSource {
 /** Navegadores em que a barra aceita `SetValue` por UIA (S2): a página de bloqueio vai na mesma aba. */
 export const SAME_TAB_BROWSERS: ReadonlySet<string> = new Set(['chrome', 'msedge', 'brave']);
 
+/** Recusas do `navigate` que não melhoram tentando de novo: vai direto para a aba nova. */
+const PERMANENT_NAVIGATE_REFUSALS: ReadonlySet<string> = new Set(['no-uia', 'browser', 'unavailable', 'invalid']);
+
 export interface WindowsTabAdapterOptions {
   helper: ForegroundSource;
   /** `shell.openExternal` do Electron (W11a). Sem ele não há redirecionamento. */
@@ -133,6 +136,8 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
   private readonly sameTab: boolean;
   /** Janela do último probe: o `navigate` só age nela (o helper confere de novo). */
   private lastHwnd: string | null = null;
+  /** Recusas passageiras seguidas do `navigate`; na 3ª, cai na aba nova. */
+  private transientFailures = 0;
 
   constructor(options: WindowsTabAdapterOptions) {
     this.helper = options.helper;
@@ -169,13 +174,24 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
     if (!targetUrl.startsWith(BLOCKED_PAGE_PREFIX)) {
       throw new Error('URL de redirecionamento inválida: permitido apenas 127.0.0.1:49152/blocked.');
     }
-    // A1: mesma aba onde a barra aceita SetValue. Qualquer recusa (trava, foco, digitação, UIPI) cai na aba nova.
+    // A1: mesma aba onde a barra aceita SetValue. Recusa passageira (a pessoa acabou de digitar, foco mudou,
+    // barra ainda não montada, navegação não confirmada) não abre aba nova: o próximo ciclo (1,5 s) tenta a
+    // mesma aba de novo. Teste real no Brave: a aba nova ia para o navegador padrão (Dia), fora da vista.
+    // Na 3ª recusa seguida, ou em recusa definitiva, cai na aba nova.
     const key = browser.toLowerCase().replace(/\.exe$/, '');
     if (this.sameTab && this.helper.navigate && this.lastHwnd && SAME_TAB_BROWSERS.has(key)) {
       const res = await this.helper.navigate(this.lastHwnd, targetUrl);
-      if (res.ok) return 'same-tab';
+      if (res.ok) {
+        this.transientFailures = 0;
+        return 'same-tab';
+      }
       console.error(`[monBlock] Mesma aba recusada (${key}): ${res.why ?? 'sem motivo'}.`);
+      if (!PERMANENT_NAVIGATE_REFUSALS.has(res.why ?? '') && this.transientFailures < 2) {
+        this.transientFailures += 1;
+        return false;
+      }
     }
+    this.transientFailures = 0;
     if (opts.allowNewTab === false || !this.openExternal) return false;
     try {
       await this.openExternal(targetUrl);
