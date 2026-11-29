@@ -17,7 +17,9 @@ $dataDir = Join-Path $env:ProgramData 'monBlock'
 $winsw = Join-Path $installDir 'monblockd-service.exe'
 $report = [ordered]@{}
 
-# 1. Servico.
+# 1. Vigilia do app (senao ela reabre o app), servico e processos.
+schtasks.exe /delete /tn 'monBlock\App' /f 2>&1 | Out-Null
+Get-Process monBlock -ErrorAction SilentlyContinue | Stop-Process -Force
 if (Get-Service monblockd -ErrorAction SilentlyContinue) {
   if (Test-Path $winsw) { & $winsw stop | Out-Null; & $winsw uninstall | Out-Null } else { sc.exe stop monblockd | Out-Null; sc.exe delete monblockd | Out-Null }
   $deadline = (Get-Date).AddSeconds(15)
@@ -45,7 +47,7 @@ icacls $hosts /reset | Out-Null
 ipconfig /flushdns | Out-Null
 
 # 3. Politicas gerenciadas (chaves raiz ficam, como antes da instalacao).
-foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi') {
+foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc') {
   $key = "HKLM\SOFTWARE\Policies\$k"
   foreach ($sub in 'URLBlocklist', 'URLAllowlist') { reg delete "$key\$sub" /f 2>&1 | Out-Null }
   foreach ($v in 'DnsOverHttpsMode', 'IncognitoModeAvailability', 'InPrivateModeAvailability') { reg delete $key /v $v /f 2>&1 | Out-Null }
@@ -53,7 +55,7 @@ foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromi
 $ff = 'HKLM\SOFTWARE\Policies\Mozilla\Firefox'
 foreach ($sub in 'WebsiteFilter', 'DNSOverHTTPS') { reg delete "$ff\$sub" /f 2>&1 | Out-Null }
 reg delete $ff /v DisablePrivateBrowsing /f 2>&1 | Out-Null
-$left = foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'Mozilla\Firefox') {
+$left = foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc', 'Mozilla\Firefox') {
   (reg query "HKLM\SOFTWARE\Policies\$k" /s 2>&1 | Out-String).Trim() | Where-Object { $_ -match 'REG_' }
 }
 $report.registry = if ($left) { "SOBROU: $left" } else { 'limpo' }

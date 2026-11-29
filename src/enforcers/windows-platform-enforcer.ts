@@ -6,7 +6,7 @@
  * 1. Camada 1: %SystemRoot%\System32\drivers\etc\hosts com DACLs NTFS restritas (icacls)
  *    e descarga de cache DNS via `ipconfig /flushdns`.
  * 2. Camada 2: políticas multi-navegador em `HKLM\SOFTWARE\Policies` (Chrome, Edge, Brave,
- *    Chromium, Vivaldi, Firefox), gravadas por manifesto `.reg` + `reg import`.
+ *    Chromium, Vivaldi, Dia, Arc, Firefox), gravadas por manifesto `.reg` + `reg import`.
  *
  * O `.reg` exige `HKEY_LOCAL_MACHINE\` por extenso: com `HKLM\` o `reg import` sai com código 0
  * e não grava nada (spike S0, P1). Cada lista é apagada (`[-chave]`) antes de recriada, senão
@@ -39,6 +39,10 @@ export const WINDOWS_CHROMIUM_REGISTRY_KEYS = [
   'HKLM\\SOFTWARE\\Policies\\BraveSoftware\\Brave',
   'HKLM\\SOFTWARE\\Policies\\Chromium',
   'HKLM\\SOFTWARE\\Policies\\Vivaldi',
+  // Dia e Arc (The Browser Company) não leem a chave do Chrome: no teste real o Dia só bloqueou com a
+  // política em TheBrowserCompany\… (e só depois de reiniciar, porque a chave não existia quando abriu).
+  'HKLM\\SOFTWARE\\Policies\\TheBrowserCompany\\Dia',
+  'HKLM\\SOFTWARE\\Policies\\TheBrowserCompany\\Arc',
 ] as const;
 
 /** Chave de políticas do Firefox no formato do `reg.exe`. */
@@ -235,11 +239,15 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
 
   /** Roda um passo sem interromper os seguintes; a falha vira drift no próximo `verifyApplied`. */
   private async step(failures: string[], id: string, fn: () => unknown): Promise<void> {
+    const started = Date.now();
     try {
       await fn();
     } catch (err) {
       failures.push(id);
       console.error(`[monblockd] passo ${id} falhou:`, (err as Error).message);
+    } finally {
+      const ms = Date.now() - started;
+      if (ms > 500) console.error(`[monblockd] passo ${id} levou ${ms} ms`);
     }
   }
 
@@ -257,8 +265,21 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
       await this.step(failures, 'hosts:acl', () =>
         this.commandExecutor('icacls', [this.hostsPath, '/grant:r', '*S-1-5-18:(F)', '*S-1-5-32-544:(F)', '*S-1-5-32-545:(R)'])
       );
+      // Só quando o hosts mudou, e sem esperar: com o hosts grande o cliente DNS leva ~25 s para recarregar e o
+      // `ipconfig /flushdns` fica preso esse tempo todo, travando a fila de comandos do daemon (visto como SYSTEM).
+      if (this.flushDns) {
+        const started = Date.now();
+        void Promise.resolve()
+          .then(() => this.commandExecutor('ipconfig', ['/flushdns']))
+          .then(
+            () => {
+              const ms = Date.now() - started;
+              if (ms > 500) console.error(`[monblockd] passo dns:flush levou ${ms} ms (em segundo plano)`);
+            },
+            (err: Error) => console.error('[monblockd] passo dns:flush falhou (em segundo plano):', err.message)
+          );
+      }
     }
-    if (this.flushDns) await this.step(failures, 'dns:flush', () => this.commandExecutor('ipconfig', ['/flushdns']));
 
     await this.step(failures, 'registry:import', async () => {
       writeIfChanged(this.regTarget, expected.registryExport);
@@ -331,19 +352,25 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
       writeFileAtomically(this.hostsPath, cleaned ? `${cleaned}\n` : '');
     }
 
-    // Melhor esforço: uma chave ausente não impede a limpeza das outras (o W12 completa na F4).
+    // Melhor esforço: uma chave ausente não impede a limpeza das outras. Remove tudo que o monBlock grava
+    // (W12); as chaves raiz dos navegadores ficam, porque podem ter políticas de outra origem.
     const ignore = async (args: string[]) => {
       try {
         await this.commandExecutor('reg', args);
       } catch {
-        // chave já ausente
+        // chave/valor já ausente
       }
     };
     for (const rootKey of WINDOWS_CHROMIUM_REGISTRY_KEYS) {
       await ignore(['delete', `${rootKey}\\URLBlocklist`, '/f']);
       await ignore(['delete', `${rootKey}\\URLAllowlist`, '/f']);
+      for (const value of ['DnsOverHttpsMode', 'IncognitoModeAvailability', 'InPrivateModeAvailability']) {
+        await ignore(['delete', rootKey, '/v', value, '/f']);
+      }
     }
     await ignore(['delete', `${WINDOWS_FIREFOX_REGISTRY_KEY}\\WebsiteFilter`, '/f']);
+    await ignore(['delete', `${WINDOWS_FIREFOX_REGISTRY_KEY}\\DNSOverHTTPS`, '/f']);
+    await ignore(['delete', WINDOWS_FIREFOX_REGISTRY_KEY, '/v', 'DisablePrivateBrowsing', '/f']);
 
     if (fs.existsSync(this.regTarget)) fs.rmSync(this.regTarget, { force: true });
   }

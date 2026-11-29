@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIpcServer, type IpcServer } from './ipc-server.js';
 import { pipeAclHook } from './pipe-acl.js';
+import { scheduleWindowsUninstall } from './windows-uninstall.js';
 import { MonBlockDaemon } from './monblockd.js';
 import { TrustedClock } from './trusted-clock.js';
 import {
@@ -51,11 +52,14 @@ export function resolveLayout(
       ? w.join(rootDir, 'ProgramData', 'monBlock')
       : w.join(env.ProgramData ?? 'C:\\ProgramData', 'monBlock');
     const systemRoot = rootDir ? w.join(rootDir, 'Windows') : (env.SystemRoot ?? 'C:\\Windows');
+    // Só em dev/CI (com rootDir): outro nome de pipe, para não colidir com o serviço instalado na máquina.
+    const devPipe = env.MONBLOCK_DEV_PIPE_NAME;
+    const pipeName = rootDir && devPipe && /^[A-Za-z0-9._-]{1,64}$/.test(devPipe) ? devPipe : 'monblockd';
     return {
       appSupportDir: dataDir,
       dbDir: w.join(dataDir, 'db'),
       runDir: w.join(dataDir, 'run'),
-      socketPath: '\\\\.\\pipe\\monblockd',
+      socketPath: `\\\\.\\pipe\\${pipeName}`,
       hostsPath: w.join(systemRoot, 'System32', 'drivers', 'etc', 'hosts'),
       chromiumPlistPaths: [],
       firefoxPlistPath: '',
@@ -242,7 +246,8 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
   ensureDir(layout.appSupportDir, 0o700, isRoot);
   ensureDir(layout.dbDir, 0o700, isRoot);
   const gid = isRoot ? lookupMonblockGid() : undefined;
-  if (isRoot && gid === undefined) {
+  // Grupo POSIX: no Windows o acesso ao pipe vem da DACL (W4), então não há o que avisar.
+  if (isRoot && gid === undefined && process.platform !== 'win32') {
     console.error('[monblockd] grupo monblock ausente: socket acessível só ao root até reinstalar.');
   }
   ensureDir(layout.runDir, gid === undefined && isRoot ? 0o700 : 0o750, isRoot, gid ?? 0);
@@ -298,7 +303,16 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
   try {
     ipc = await createIpcServer({
       socketPath: layout.socketPath,
-      handle: (cmd) => daemon.handleCommand(cmd),
+      handle: async (cmd) => {
+        const started = Date.now();
+        try {
+          return await daemon.handleCommand(cmd);
+        } finally {
+          // O cliente desiste em 5 s: registrar o que passa de 1 s ajuda a achar o gargalo (visto na F3).
+          const ms = Date.now() - started;
+          if (ms > 1000) console.error(`[monblockd] comando ${cmd.type} levou ${ms} ms`);
+        }
+      },
       secureListen:
         process.platform === 'win32' && options.helpersDir
           ? pipeAclHook(path.join(options.helpersDir, 'pipe-acl.ps1'))
@@ -370,6 +384,11 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
 }
 
 export async function main(): Promise<void> {
+  // Smoke do build: prova que o bundle carrega e sai, sem subir nada, mesmo rodando como admin (CI).
+  if (process.argv.includes('--selftest')) {
+    console.log('monblockd selftest ok');
+    return;
+  }
   const isRoot = isPrivileged();
   const rootDir = process.env.MONBLOCK_DEV_ROOT_DIR;
   if (!isRoot && !rootDir) {
@@ -390,9 +409,12 @@ export async function main(): Promise<void> {
     // Desacoplado e fora do grupo de processos: o `bootout` do job não pode matar o desinstalador.
     onUninstalled: () => {
       if (!isRoot || rootDir) return console.error('[monblockd] desinstalação autorizada (modo dev: nada removido).');
-      // Windows: a remoção por tarefa agendada é o W12 (F4). Até lá, só registra; o /bin/sh daria ENOENT.
+      // Windows (W12): tarefa agendada SYSTEM fora da árvore do serviço; o WinSW mataria um filho.
       if (process.platform === 'win32') {
-        return console.error('[monblockd] desinstalação autorizada: remoção manual pendente (W12).');
+        if (scheduleWindowsUninstall(path.dirname(process.execPath))) {
+          console.error('[monblockd] desinstalação autorizada: tarefa agendada disparada.');
+        }
+        return;
       }
       // 2 s de folga para a resposta 200 sair pelo socket antes do `bootout` derrubar o daemon.
       spawn('/bin/sh', ['-c', 'sleep 2; exec /bin/sh "$0"', path.join(HELPER_DIR, 'uninstall.sh')], {

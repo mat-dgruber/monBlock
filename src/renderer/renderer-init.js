@@ -12,6 +12,14 @@ globalThis.monblockRenderer = { pickInitialView };
 
   const htmlEl = document.documentElement;
   const bridge = window.monblock;
+  // Versão real do app no rodapé e no painel de atualização (o HTML trazia um valor fixo).
+  void bridge?.appVersion?.().then((v) => {
+    if (typeof v !== 'string' || !v) return;
+    for (const id of ['appVersionValue', 'updateCurrentVersion']) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = `v${v}`;
+    }
+  });
   const navBtns = Array.from(document.querySelectorAll('[data-nav-target]'));
   const views = Array.from(document.querySelectorAll('[data-view]'));
   const dialog = document.getElementById('partnerAuthDialog');
@@ -921,7 +929,7 @@ globalThis.monblockRenderer = { pickInitialView };
 
   function openUpdateModal() {
     if (!currentUpdateInfo) return;
-    if (updateCurrentVersion) updateCurrentVersion.textContent = `v${currentUpdateInfo.currentVersion || '0.9.1'}`;
+    if (updateCurrentVersion) updateCurrentVersion.textContent = `v${currentUpdateInfo.currentVersion || ''}`;
     if (updateTargetVersion) updateTargetVersion.textContent = `v${currentUpdateInfo.latestVersion}`;
     if (updateNotesContent) {
       updateNotesContent.textContent = currentUpdateInfo.releaseNotes || 'Melhorias de estabilidade, desempenho e segurança do monBlock.';
@@ -937,7 +945,7 @@ globalThis.monblockRenderer = { pickInitialView };
   closeUpdateDialogBtn?.addEventListener('click', () => updateDialog?.close());
 
   confirmUpdateBtn?.addEventListener('click', async () => {
-    if (!currentUpdateInfo?.pkgUrl || !bridge?.downloadUpdate) {
+    if (!currentUpdateInfo?.installerUrl || !bridge?.downloadUpdate) {
       if (updateFeedback) {
         updateFeedback.hidden = false;
         updateFeedback.textContent = 'Pacote de instalação indisponível nesta release.';
@@ -953,7 +961,7 @@ globalThis.monblockRenderer = { pickInitialView };
 
     try {
       const result = await bridge.downloadUpdate({
-        pkgUrl: currentUpdateInfo.pkgUrl,
+        installerUrl: currentUpdateInfo.installerUrl,
         expectedSha256: currentUpdateInfo.sha256,
       });
 
