@@ -21,7 +21,8 @@ function Check([string]$name, [bool]$ok, $detail = '') {
   if (-not $ok) { $failures.Add($name) }
 }
 # Comando nativo com stderr juntado: no PS 5.1 o 2>&1 sob 'Stop' vira excecao (ex.: chave ou tarefa ausente).
-function Native([scriptblock]$cmd) { $ErrorActionPreference = 'Continue'; (& $cmd 2>&1 | Out-String) }
+# "$_" deixa so a mensagem: o ErrorRecord formatado traz a linha do script, que contem 'REG_'/'monBlock'.
+function Native([scriptblock]$cmd) { $ErrorActionPreference = 'Continue'; (& $cmd 2>&1 | ForEach-Object { "$_" } | Out-String) }
 function PipeUp { [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\monblockd' }
 function WaitFor([scriptblock]$cond, [int]$sec) {
   $t = [Diagnostics.Stopwatch]::StartNew()
