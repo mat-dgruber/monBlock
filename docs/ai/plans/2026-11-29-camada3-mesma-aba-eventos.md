@@ -4,7 +4,7 @@
 - **Status:**
   - v1 APROVADO em 2026-11-29 (spikes);
   - portão decidido pelo usuário: **caminho A1** (relatório `2026-11-29-spikes-mesma-aba.md`);
-  - **v2 (seção 10) PROPOSTA**, aguarda /plan-criticize e aprovação.
+  - **v2 (seção 10) APROVADA** em 2026-11-29 (/plan-criticize: 5/100).
 - **Origem:**
   - pedido do usuário: "a página de bloqueio na mesma aba, assim sai o conteúdo da aba com site bloqueado";
   - item adiado do plano `2026-11-29-dns-familia-palavras-chave.md` (fases C/D da v1, cortadas pelo goldfish-critic).
