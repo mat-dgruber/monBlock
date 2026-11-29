@@ -384,6 +384,11 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
 }
 
 export async function main(): Promise<void> {
+  // Smoke do build: prova que o bundle carrega e sai, sem subir nada, mesmo rodando como admin (CI).
+  if (process.argv.includes('--selftest')) {
+    console.log('monblockd selftest ok');
+    return;
+  }
   const isRoot = isPrivileged();
   const rootDir = process.env.MONBLOCK_DEV_ROOT_DIR;
   if (!isRoot && !rootDir) {

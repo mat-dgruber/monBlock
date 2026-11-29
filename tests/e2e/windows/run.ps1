@@ -8,6 +8,7 @@
 #>
 param([Parameter(Mandatory = $true)][string]$Setup)
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $repo = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 $work = Join-Path $env:RUNNER_TEMP 'mb-e2e'
 New-Item -ItemType Directory -Force $work | Out-Null

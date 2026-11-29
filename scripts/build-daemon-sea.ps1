@@ -2,6 +2,7 @@
 # Receita do spike S0 (P9): postject sem --macho-segment-name; o binario roda como SYSTEM sob o WinSW.
 # Uso: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-daemon-sea.ps1
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue' # a barra de progresso deixa o Invoke-WebRequest do PowerShell 5.1 muito lento
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'build\windows'
 $work = Join-Path $root 'build\daemon-win'
@@ -46,12 +47,12 @@ try {
   Copy-Item packaging\windows\monblockd-service.xml, packaging\windows\pipe-acl.ps1, packaging\windows\pipe-server-check.ps1, packaging\windows\uninstall.ps1, scripts\windows\install-service.ps1 $out
   Copy-Item docs\design\blocked-page.html, docs\design\tokens.css (Join-Path $out 'design')
 
-  # 5. Smoke: sem privilegio e sem MONBLOCK_DEV_ROOT_DIR o daemon tem de recusar subir (prova que o bundle roda).
-  $env:MONBLOCK_DEV_ROOT_DIR = $null
+  # 5. Smoke: --selftest carrega o bundle e sai. Nao depende de privilegio: rodando como admin (CI), sem
+  #    o flag o daemon subiria de verdade e o build ficaria preso ate o timeout.
   $ErrorActionPreference = 'Continue' # no PowerShell 5.1, stderr de nativo com 2>&1 vira erro terminante
-  $smoke = & $exe 2>&1 | Out-String
+  $smoke = & $exe --selftest 2>&1 | Out-String
   $ErrorActionPreference = 'Stop'
-  if ($smoke -notmatch 'precisa rodar privilegiado') { throw "smoke do monblockd.exe falhou: $smoke" }
+  if ($smoke -notmatch 'monblockd selftest ok') { throw "smoke do monblockd.exe falhou: $smoke" }
 
   Get-ChildItem $out -Recurse | Where-Object { -not $_.PSIsContainer } |
     ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.FullName.Substring($out.Length + 1) } |
