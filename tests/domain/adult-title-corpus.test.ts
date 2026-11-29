@@ -35,6 +35,7 @@ const EXPLICIT = [
   'Nudes vazados de famosas',
   'Sexo explícito grátis',
   'Creampie Compilation Vol. 3',
+  'Best Creampies of the Month',
   'Free MILF Porn Tube',
   'Anal Porn Videos',
   'OnlyFans Leaks',
@@ -118,6 +119,13 @@ describe('Corpus de títulos Adulto (Camada 3, caminho só-título)', () => {
     const hitRate = (EXPLICIT.length - misses.length) / EXPLICIT.length;
     expect(hitRate, `não pegou: ${JSON.stringify(misses)}`).toBeGreaterThanOrEqual(0.9);
   });
+
+  it.each(['Best Creampies of the Month', 'Porns of the Week', 'Pornstars A-Z', 'Blowjobs - Best Videos', 'Cumshots HD - Best Videos', 'MILFs Next Door - Videos'])(
+    'plural explícito bloqueia sozinho, sem depender do limiar de 90%%: %s',
+    (title) => {
+      expect(blocks(title)).toBe(true);
+    }
+  );
 
   it('palavra cortada no fim por "…" ou "..." não casa como palavra inteira', () => {
     expect(blocks('Pornography add…')).toBe(false);
