@@ -1,7 +1,7 @@
 # Plano: página de bloqueio na mesma aba + detecção imediata (Camada 3 no Windows)
 
 - **Data:** 2026-11-29
-- **Status:** PROPOSTO (aguarda /plan-criticize e aprovação)
+- **Status:** APROVADO em 2026-11-29 (/plan-criticize: 5/100). Fase atual: spikes S2/S3; a implementação depende do portão de decisão (seção 4).
 - **Origem:**
   - pedido do usuário: "a página de bloqueio na mesma aba, assim sai o conteúdo da aba com site bloqueado";
   - item adiado do plano `2026-11-29-dns-familia-palavras-chave.md` (fases C/D da v1, cortadas pelo goldfish-critic).
