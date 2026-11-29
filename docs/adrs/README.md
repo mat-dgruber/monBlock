@@ -21,3 +21,4 @@
 | [0015](0015-politicas-corporativas-e-imposicao-no-windows.md) | **Políticas Corporativas de Navegadores e Imposição de Sistema no Windows (Registro HKLM, icacls e Windows Service)** | `Aprovada` | 2026-11-18 |
 | [0016](0016-servico-ipc-e-correcoes-do-suporte-windows.md) | **Serviço, IPC e Correções do Suporte Windows** | `Aprovada` | 2026-11-27 |
 | [0017](0017-dns-familia-cloudflare-nos-navegadores.md) | **DNS Família (Cloudflare for Families) por Política nos Navegadores com a Categoria Adulto Ativa** | `Implementada` | 2026-11-29 |
+| [0018](0018-camada3-windows-url-por-uia-e-mesma-aba.md) | **Camada 3 no Windows: URL por UI Automation e Página de Bloqueio na Mesma Aba** | `Implementada` | 2026-11-29 |

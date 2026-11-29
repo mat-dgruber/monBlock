@@ -83,6 +83,15 @@
   - Brave: 0 `Document` na 1ª consulta (é ela que liga a acessibilidade); a barra trazia `example.org`, sem esquema.
   - **Regra do helper:** `Document` primeiro (só `http(s)://`); senão, a barra, **apenas se ela não tiver o foco**, porque o texto pode ser o que a pessoa digita. Sem esquema, vale `https://`.
 
+### Resultado da implementação do A1 (2026-11-29)
+
+- **Helper real no Chrome:** `probe` de 12 a 14 ms já com a URL; `navigate` `ok` em 210 ms, página de bloqueio na mesma janela.
+- **Teste real do usuário:**
+  - 1ª rodada: Dia ok (aba nova); Brave "bloqueado, sem a tela".
+  - **Causa 1** (reproduzida: 4 aberturas no minuto, a 4ª ficava na página de erro): o limite de 3 por minuto contava as trocas na mesma aba. Corrigido; o limite conta só abas novas.
+  - **Causa 2** (cópia da vigia com log, sem URL): `navigate` recusado por `user-input` logo depois do Enter da pessoa, e o app abria na hora a aba nova, que ia para o navegador padrão (Dia). Corrigido: recusa passageira tenta de novo no próximo ciclo; aba nova só na 3ª seguida ou em recusa definitiva.
+  - 2ª rodada: **funcionou no Brave, no Chrome e no Edge** (várias aberturas seguidas), e o Dia segue com aba nova.
+
 ### S4 (eventos de janela)
 
 Não executado: só é necessário no caminho A, decidido no portão abaixo.
