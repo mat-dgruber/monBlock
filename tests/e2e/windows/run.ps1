@@ -66,6 +66,8 @@ try {
   Check 'daemon.system' ((Get-Process -Id $dpid -IncludeUserName).UserName -match 'SYSTEM|SISTEMA') (Get-Process -Id $dpid -IncludeUserName).UserName
   Check 'app.instalado' (Test-Path (Join-Path $installDir 'app\monBlock.exe'))
   Check 'atalho.inicializacao' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\monBlock.lnk")
+  Check 'tarefa.vigilia_app' ($null -ne (Get-ScheduledTask -TaskPath '\monBlock\' -TaskName 'App' -ErrorAction SilentlyContinue))
+  Check 'registro.dia' (((reg query 'HKLM\SOFTWARE\Policies\TheBrowserCompany\Dia\URLBlocklist' 2>&1 | Out-String) -match 'REG_SZ'))
   Check 'sem.desinstalador' (-not (Test-Path "$installDir\unins000.exe"))
 
   # 2. Camadas 1 e 2 aplicadas no boot (estado padrao: Adulto).
@@ -147,10 +149,11 @@ try { `$r = & '$check' -PipeName monblockd 2>&1 | Out-String; Set-Content -Path 
   $null = WaitFor { -not ((schtasks /query /tn 'monBlock\Uninstall' 2>&1 | Out-String) -match 'Uninstall') } 30
   Check 'limpo.tarefa' (-not ((schtasks /query /tn 'monBlock\Uninstall' 2>&1 | Out-String) -match 'monBlock'))
   Check 'limpo.hosts_hash' ((Get-FileHash $hostsPath -Algorithm SHA256).Hash -eq $hostsHashBefore)
-  $left = foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'Mozilla\Firefox') {
+  $left = foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc', 'Mozilla\Firefox') {
     (reg query "HKLM\SOFTWARE\Policies\$k" /s 2>&1 | Out-String) | Where-Object { $_ -match 'REG_' }
   }
   Check 'limpo.registro' (-not $left) "$left"
+  Check 'limpo.tarefa_app' ($null -eq (Get-ScheduledTask -TaskPath '\monBlock\' -TaskName 'App' -ErrorAction SilentlyContinue))
   Check 'limpo.atalhos' (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\monBlock.lnk"))
 } catch {
   Check 'excecao' $false $_.Exception.Message

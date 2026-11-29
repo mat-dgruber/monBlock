@@ -750,7 +750,10 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     void call({ type: 'REVOKE_GRANTS_ON_SLEEP' }).then(() => refreshTrayMenu());
   });
 
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    // A tarefa de vigília (Windows) relança o app com --hidden a cada 5 min só para garantir que ele
+    // está rodando: nesse caso a janela não deve aparecer.
+    if (argv.includes('--hidden')) return;
     if (mainWindow) {
       if (!mainWindow.isVisible()) mainWindow.show();
       mainWindow.focus();

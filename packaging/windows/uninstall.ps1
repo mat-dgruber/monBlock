@@ -15,7 +15,8 @@ function Write-Log([string]$m) { "$(Get-Date -Format o) $m" | Add-Content -Path 
 Write-Log 'inicio'
 Start-Sleep -Seconds 3 # deixa a resposta 200 do UNINSTALL_AUTHORIZED sair pelo pipe
 
-# 1. Servico (WinSW) e processos.
+# 1. Vigilia do app primeiro (senao ela reabre o app e a pasta nao sai), depois servico e processos.
+schtasks.exe /delete /tn 'monBlock\App' /f 2>&1 | Out-Null
 $winsw = Join-Path $installDir 'monblockd-service.exe'
 if (Get-Service monblockd -ErrorAction SilentlyContinue) {
   if (Test-Path $winsw) { & $winsw stop | Out-Null; & $winsw uninstall | Out-Null } else { sc.exe stop monblockd | Out-Null; sc.exe delete monblockd | Out-Null }
@@ -52,7 +53,7 @@ ipconfig /flushdns | Out-Null
 Write-Log "hosts: $(if ($hostsOk) { 'restaurado' } else { 'FALHOU' })"
 
 # 3. Politicas gerenciadas (as chaves raiz ficam; podem ter politicas de outra origem).
-foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi') {
+foreach ($k in 'Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave', 'Chromium', 'Vivaldi', 'TheBrowserCompany\Dia', 'TheBrowserCompany\Arc') {
   $key = "HKLM\SOFTWARE\Policies\$k"
   foreach ($sub in 'URLBlocklist', 'URLAllowlist') { reg delete "$key\$sub" /f 2>&1 | Out-Null }
   foreach ($v in 'DnsOverHttpsMode', 'IncognitoModeAvailability', 'InPrivateModeAvailability') { reg delete $key /v $v /f 2>&1 | Out-Null }

@@ -5,6 +5,9 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+### Corrigido
+- Windows, Camada 2: o Dia e o Arc (The Browser Company) ignoram `Policies\Google\Chrome`; as listas agora também vão para `Policies\TheBrowserCompany\Dia` e `\Arc`. Caso real: `de.pornhub.org` abria no Dia, porque o hosts não cobre subdomínios. O Dia só aplica uma chave nova depois de reiniciar.
+- Windows, Camada 3: o app ficava fechado depois de um upgrade silencioso. A tarefa `monBlock\App` abre o app no logon e a cada 5 min, e é disparada na instalação. Uma instância já aberta ignora o `--hidden`. A desinstalação apaga a tarefa primeiro.
 
 ## [0.10.0] - 2026-11-27
 ### Adicionado

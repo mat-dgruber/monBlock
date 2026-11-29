@@ -6,7 +6,7 @@
  * 1. Camada 1: %SystemRoot%\System32\drivers\etc\hosts com DACLs NTFS restritas (icacls)
  *    e descarga de cache DNS via `ipconfig /flushdns`.
  * 2. Camada 2: políticas multi-navegador em `HKLM\SOFTWARE\Policies` (Chrome, Edge, Brave,
- *    Chromium, Vivaldi, Firefox), gravadas por manifesto `.reg` + `reg import`.
+ *    Chromium, Vivaldi, Dia, Arc, Firefox), gravadas por manifesto `.reg` + `reg import`.
  *
  * O `.reg` exige `HKEY_LOCAL_MACHINE\` por extenso: com `HKLM\` o `reg import` sai com código 0
  * e não grava nada (spike S0, P1). Cada lista é apagada (`[-chave]`) antes de recriada, senão
@@ -39,6 +39,10 @@ export const WINDOWS_CHROMIUM_REGISTRY_KEYS = [
   'HKLM\\SOFTWARE\\Policies\\BraveSoftware\\Brave',
   'HKLM\\SOFTWARE\\Policies\\Chromium',
   'HKLM\\SOFTWARE\\Policies\\Vivaldi',
+  // Dia e Arc (The Browser Company) não leem a chave do Chrome: no teste real o Dia só bloqueou com a
+  // política em TheBrowserCompany\… (e só depois de reiniciar, porque a chave não existia quando abriu).
+  'HKLM\\SOFTWARE\\Policies\\TheBrowserCompany\\Dia',
+  'HKLM\\SOFTWARE\\Policies\\TheBrowserCompany\\Arc',
 ] as const;
 
 /** Chave de políticas do Firefox no formato do `reg.exe`. */
