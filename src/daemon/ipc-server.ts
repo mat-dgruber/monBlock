@@ -8,8 +8,10 @@
  * Ajudante verificada pelo daemon. A UI não é confiável.
  */
 
+import type { KeyObject } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import { serverAccept, type ChannelCipher, type ClientHello } from './secure-channel.js';
 import {
   DAEMON_COMMAND_TYPES,
   buildProblem,
@@ -29,6 +31,11 @@ export interface IpcServerOptions {
    * padrão (fail-closed) e `aclStatus()` vira `failed`. Sem o gancho (macOS/Linux): `not-applicable`.
    */
   secureListen?: (socketPath: string) => Promise<boolean>;
+  /**
+   * B2 (ADR-0019): chave privada Ed25519 do daemon. Com ela, uma conexão que abre com `{"hello":…}`
+   * vira canal cifrado (todo frame em AES-256-GCM). Conexões sem hello seguem em texto (app antigo).
+   */
+  identity?: KeyObject;
 }
 
 export type IpcAclStatus = 'ok' | 'failed' | 'not-applicable';
@@ -87,18 +94,47 @@ export async function createIpcServer(options: IpcServerOptions): Promise<IpcSer
     socket.setTimeout(idleMs, () => socket.destroy());
 
     let buf = '';
+    /** 'new' até a 1ª linha; 'secure' depois de um hello aceito; 'plain' para cliente sem hello. */
+    let mode: 'new' | 'plain' | 'secure' = 'new';
+    let channel: ChannelCipher | null = null;
     const reply = (id: unknown, response: DaemonResponse) => {
-      if (!socket.destroyed) socket.write(`${JSON.stringify({ id, response })}\n`);
+      if (socket.destroyed) return;
+      const line = JSON.stringify({ id, response });
+      socket.write(`${channel ? channel.seal(line) : line}\n`);
     };
 
     socket.on('data', (chunk) => {
       buf += chunk.toString('utf8');
       let nl: number;
       while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl);
+        let line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         if (Buffer.byteLength(line) > maxLineBytes) return socket.destroy();
         if (!line.trim()) continue;
+        if (mode === 'new') {
+          let first: unknown = null;
+          try {
+            first = JSON.parse(line);
+          } catch {
+            // não é JSON: segue como texto e o parseRequest responde 400
+          }
+          if (first && typeof first === 'object' && 'hello' in (first as object)) {
+            const accepted = options.identity ? serverAccept(first as ClientHello, options.identity) : null;
+            if (!accepted) return socket.destroy();
+            socket.write(`${JSON.stringify(accepted.ack)}\n`);
+            channel = accepted.channel;
+            mode = 'secure';
+            continue;
+          }
+          mode = 'plain';
+        }
+        if (mode === 'secure') {
+          try {
+            line = channel!.open(line);
+          } catch {
+            return socket.destroy(); // frame alterado, repetido ou fora de ordem
+          }
+        }
         const { id, cmd, problem } = parseRequest(line);
         if (problem || !cmd) {
           reply(id, problem!);
@@ -107,7 +143,10 @@ export async function createIpcServer(options: IpcServerOptions): Promise<IpcSer
         options
           .handle(cmd)
           .then((res) => reply(id, res))
-          .catch(() => reply(id, buildProblem(500, 'Erro interno do daemon', 'Falha ao processar o comando.', INSTANCE)));
+          .catch((err: unknown) => {
+            console.error(JSON.stringify({ level: 'error', event: 'ipc.command_failed', type: cmd.type, err: (err as Error)?.message ?? String(err) }));
+            reply(id, buildProblem(500, 'Erro interno do daemon', 'Falha ao processar o comando.', INSTANCE));
+          });
       }
       if (Buffer.byteLength(buf) > maxLineBytes) socket.destroy();
     });

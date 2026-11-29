@@ -8,6 +8,7 @@
  * - Independência da janela em relação ao bloqueio (`handleWindowCloseEvent` — `RN-LIFE-01`)
  */
 
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildProblem, type DaemonCommand, type DaemonResponse } from '../daemon/monblockd.js';
@@ -20,7 +21,8 @@ import { createDefaultPersistentState } from '../storage/state-store.js';
 import { DaemonClient } from './daemon-client.js';
 import { migrateLegacyVaults, readUserVaultKey } from './legacy-migration.js';
 import { AppNotificationManager } from './notifications.js';
-import { pipeServerVerifier } from './pipe-server-check.js';
+import { readDaemonPublicKey, verifySnapshot, type SignedSnapshot } from '../daemon/secure-channel.js';
+import type { ProtectionRuleset } from '../storage/state-store.js';
 import { applyWindowsAppIdentity, trayIconSpec } from './platform-shell.js';
 import { startBrowserWatcherLoop, type WatcherLoopState } from './watcher-loop.js';
 import { checkForAppUpdates, downloadAppUpdate } from './updater.js';
@@ -279,19 +281,39 @@ export async function bootstrapElectronRuntime(): Promise<void> {
   // Sem fallback para daemon em processo: parar o serviço não pode devolver o app ao modo userland.
   const socketPath =
     !app.isPackaged && process.env.MONBLOCK_SOCKET_PATH ? process.env.MONBLOCK_SOCKET_PATH : DAEMON_SOCKET_PATH;
-  // W21: no Windows, segredo só vai para o pipe servido pelo serviço. O script mora em %ProgramFiles%
-  // (só admin grava); um script em pasta do usuário anularia a checagem.
-  const skipPipeCheck = !app.isPackaged && process.env.MONBLOCK_DEV_SKIP_PIPE_CHECK === '1';
+  // B2 (ADR-0019): no Windows instalado, o app só conversa com o daemon por canal autenticado e cifrado.
+  // Fixo no build (`app.isPackaged`), sem variável de ambiente nem argumento que desligue. A pública vem
+  // de `{app}\daemon.pub`, achada pelo próprio executável (antes vinha de `process.env.ProgramFiles`,
+  // que a pessoa controla); só admin grava em `{app}`. Substitui a checagem por PowerShell (W21).
+  const requireDaemonChannel = process.platform === 'win32' && app.isPackaged;
+  const daemonPublicKeyPath = path.join(path.dirname(process.execPath), '..', 'daemon.pub');
   const daemonClient = new DaemonClient({
     socketPath,
-    verifyServer:
-      process.platform === 'win32' && !skipPipeCheck
-        ? pipeServerVerifier(
-            path.win32.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'monBlock', 'pipe-server-check.ps1'),
-            socketPath
-          )
-        : undefined,
+    requireChannel: requireDaemonChannel,
+    daemonPublicKey: () => readDaemonPublicKey(daemonPublicKeyPath),
   });
+
+  // B2: regras assinadas pelo daemon, guardadas no perfil para o boot com o daemon fora. Só valem com a
+  // assinatura conferida e por até 7 dias; editar o arquivo invalida (não há como afrouxar por aqui).
+  const snapshotFile = path.join(app.getPath('userData'), 'rules-snapshot.json');
+  const saveRulesSnapshot = (snap: SignedSnapshot | undefined): void => {
+    if (!snap || !requireDaemonChannel) return;
+    try {
+      fs.writeFileSync(snapshotFile, JSON.stringify(snap));
+    } catch {
+      // perfil sem escrita: o boot seguinte usa só as regras padrão
+    }
+  };
+  const loadRulesSnapshot = (): ProtectionRuleset | null => {
+    if (!requireDaemonChannel) return null;
+    const key = readDaemonPublicKey(daemonPublicKeyPath);
+    if (!key) return null;
+    try {
+      return verifySnapshot<ProtectionRuleset>(JSON.parse(fs.readFileSync(snapshotFile, 'utf8')) as SignedSnapshot, key, Date.now());
+    } catch {
+      return null;
+    }
+  };
   const call = async (cmd: DaemonCommand): Promise<DaemonResponse> => {
     try {
       return await daemonClient.call(cmd);
@@ -707,10 +729,13 @@ export async function bootstrapElectronRuntime(): Promise<void> {
   setInterval(() => void refreshTrayMenu(), 30_000);
 
   // Camada 3 (ADR-0002): vigia de abas. macOS pelo AppleScript; Windows pelo helper persistente (W5–W8).
-  let watcherRules = createDefaultPersistentState().rules;
+  // Boot com o daemon fora: as últimas regras assinadas (B2) em vez de só o padrão "adult".
+  let watcherRules = loadRulesSnapshot() ?? createDefaultPersistentState().rules;
   const fetchWatcherState = async (): Promise<WatcherLoopState | null> => {
     const res = await call({ type: 'GET_STATE' });
-    return 'state' in res ? { rules: res.state.rules, temporaryGrants: res.state.temporaryGrants } : null;
+    if (!('state' in res)) return null;
+    saveRulesSnapshot(res.state.rulesSnapshot);
+    return { rules: res.state.rules, temporaryGrants: res.state.temporaryGrants };
   };
   if (process.platform === 'darwin') {
     startBrowserWatcherLoop({

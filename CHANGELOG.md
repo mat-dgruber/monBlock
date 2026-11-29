@@ -5,6 +5,14 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+### Segurança
+- **Windows, canal autenticado e cifrado entre o app e o daemon (ADR-0019, B2 do review de 2026-11-29).** Um usuário comum conseguia criar outra instância do pipe `\\.\pipe\monblockd` e se passar pelo daemon (ler a senha do Ajudante, responder um estado falso). Agora o app só conversa por canal X25519 + Ed25519 + AES-256-GCM, provado com a chave do daemon instalada em `{app}\daemon.pub`. Um relay no meio só vê texto cifrado.
+  - O daemon não cai mais se o pipe for sequestrado: segue aplicando o bloqueio e tenta abrir de novo.
+  - O app guarda as regras assinadas pelo daemon para o boot com o daemon fora.
+- **Categorias em maiúsculas passavam pela catraca (B1):** `["ADULT"]` desligava o bloqueio adulto sem o Ajudante. A entrada do `MUTATE_RULES` agora é validada e normalizada, e os estados antigos são corrigidos na subida.
+- **Senha do Ajudante:** entra no limite de tentativas também no `MUTATE_RULES`.
+- **Cofres em falha de E/S (B3):** antivírus ou disco travando os cofres faziam o daemon gravar o estado padrão por cima e apagar as credenciais do Ajudante. Agora ele fica em somente-leitura, protegido pelo último estado bom, até os cofres voltarem.
+
 ### Adicionado
 - Windows, Camada 3 (ADR-0018):
   - **URL real:** a vigia de abas lê a URL da aba ativa por UI Automation em Chrome, Edge, Brave e Dia, e pega sites bloqueados mesmo quando o domínio não aparece no título. A URL fica só em memória, nunca em log.
