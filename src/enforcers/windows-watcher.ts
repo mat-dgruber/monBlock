@@ -6,6 +6,8 @@
  * verificação de TemporaryGrants e redirecionamento seguro para `127.0.0.1:49152/blocked`.
  */
 
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import {
   evaluateUrlAndTitle,
   sanitizeAndNormalizeUrl,
@@ -56,6 +58,35 @@ export interface WindowsTabAdapterOptions {
   helper: ForegroundSource;
   /** `shell.openExternal` do Electron (W11a). Sem ele não há redirecionamento. */
   openExternal?: (url: string) => Promise<void>;
+  /** Navegador padrão (nome do processo sem `.exe`, ex.: `dia`); `null` = desconhecido. */
+  defaultBrowser?: () => string | null;
+  now?: () => number;
+}
+
+/** Executa `reg.exe` com os argumentos e devolve a saída (lança em erro). */
+export type RegQuery = (args: string[]) => string;
+
+const defaultRegQuery: RegQuery = (args) =>
+  execFileSync('reg', args, { encoding: 'utf8', timeout: 3_000, windowsHide: true });
+
+/**
+ * Navegador padrão do usuário para `https`: o ProgId em `UserChoice` e o executável do comando de abertura
+ * dele (o ProgId de um app da Store é opaco, `AppX…`, mas o comando aponta para `Dia.exe`). Devolve o nome
+ * do processo em minúsculas sem `.exe`, o mesmo do helper; `null` se não der para saber.
+ */
+export function readWindowsDefaultBrowser(reg: RegQuery = defaultRegQuery): string | null {
+  const value = (out: string): string | undefined => /\sREG_(?:EXPAND_)?SZ\s+(.+?)\s*$/m.exec(out)?.[1];
+  try {
+    const progId = value(
+      reg(['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId'])
+    );
+    if (!progId || !/^[\w.-]+$/.test(progId)) return null;
+    const command = value(reg(['query', `HKCR\\${progId}\\shell\\open\\command`, '/ve']));
+    const exe = command && /^"?([^"]*?\.exe)/i.exec(command)?.[1];
+    return exe ? path.win32.basename(exe).toLowerCase().replace(/\.exe$/, '') : null;
+  } catch {
+    return null;
+  }
 }
 
 const BLOCKED_PAGE_PREFIX = 'http://127.0.0.1:49152/blocked?';
@@ -89,10 +120,26 @@ const NEUTRAL_TITLES = new Set(['nova guia', 'nova aba', 'new tab', 'início', '
 export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
   private readonly helper: ForegroundSource;
   private readonly openExternal?: (url: string) => Promise<void>;
+  private readonly defaultBrowser?: () => string | null;
+  private readonly now: () => number;
+  private cachedDefault: { value: string | null; atMs: number } | null = null;
 
   constructor(options: WindowsTabAdapterOptions) {
     this.helper = options.helper;
     this.openExternal = options.openExternal;
+    this.defaultBrowser = options.defaultBrowser;
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Compara com o navegador padrão, relido a cada 60 s (a pessoa pode trocar o padrão). */
+  isDefaultBrowser(browser: string): boolean | null {
+    if (!this.defaultBrowser) return null;
+    const now = this.now();
+    if (!this.cachedDefault || now - this.cachedDefault.atMs >= 60_000) {
+      this.cachedDefault = { value: this.defaultBrowser(), atMs: now };
+    }
+    const def = this.cachedDefault.value;
+    return def === null ? null : def === browser.toLowerCase().replace(/\.exe$/, '');
   }
 
   async getActiveTab(): Promise<ActiveTabSnapshot | null> {
@@ -224,7 +271,6 @@ export class WindowsBrowserWatcher {
     if (!tab || !SUPPORTED_WINDOWS_BROWSERS.includes(tab.browser as SupportedWindowsBrowser)) {
       return { blocked: false };
     }
-    if (OWN_BLOCK_PAGE_TITLE.test(cleanBrowserTitle(tab.title))) this.noteBlockPageShown();
 
     // W7: sem URL (o helper só dá o título), avalia pelo título limpo. Um título que começa por um domínio
     // ("bet365.com - Apostas") é avaliado como domínio.
@@ -322,26 +368,19 @@ export class WindowsBrowserWatcher {
   }
 
   /**
-   * A página de bloqueio chegou à frente: os redirecionamentos funcionaram, então não há enxurrada de abas a
-   * conter. Zera a contagem do limite (fica só o último horário, para o cooldown). Sem isso, quem fecha a
-   * página 3 vezes ficava até 1 minuto na aba bloqueada (teste real no Dia, 2026-11-29).
-   */
-  private noteBlockPageShown(): void {
-    for (const [key, times] of this.redirectHistory) {
-      if (times.length > 1) this.redirectHistory.set(key, times.slice(-1));
-    }
-  }
-
-  /**
-   * Anti-loop: o navegador pode manter o título por um tempo depois do redirecionamento (cooldown), e uma
-   * aba nova que não vem para a frente deixaria o título bloqueado em primeiro plano (limite por janela,
-   * zerado quando a página de bloqueio aparece).
+   * Anti-loop: o navegador pode manter o título por um tempo depois do redirecionamento (cooldown de 3 s).
+   * O limite por minuto só vale quando o navegador em primeiro plano **não** é o padrão: aí a página de
+   * bloqueio abre no outro navegador, a aba ruim continua na frente e cada ciclo abriria uma aba nova.
+   * No navegador padrão a página sempre abre ali mesmo; limitar deixava a aba bloqueada à vista por até
+   * 1 minuto depois de a pessoa fechar a página 3 vezes (teste real no Dia, 2026-11-29). Padrão
+   * desconhecido também fica sem limite: abas extras são melhores que conteúdo bloqueado à vista.
    */
   private async redirectOnce(key: string, browser: string, url: string, nowMs: number): Promise<void> {
     const recent = (this.redirectHistory.get(key) ?? []).filter((t) => nowMs - t < this.redirectWindowMs);
     const last = recent[recent.length - 1];
     if (last !== undefined && nowMs - last < this.redirectCooldownMs) return;
-    if (recent.length >= this.maxRedirectsPerWindow) return;
+    const otherBrowser = this.adapter.isDefaultBrowser?.(browser) === false;
+    if (otherBrowser && recent.length >= this.maxRedirectsPerWindow) return;
     // Só conta se abriu de fato: se o openExternal falhar, o próximo ciclo tenta de novo.
     const opened = await this.adapter.redirectActiveTab(browser, url);
     if (opened === false) return;

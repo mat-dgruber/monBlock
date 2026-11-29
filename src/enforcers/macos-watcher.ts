@@ -50,6 +50,11 @@ export interface ActiveTabSnapshot {
 export interface BrowserTabAdapter {
   getActiveTab(): Promise<ActiveTabSnapshot | null>;
   redirectActiveTab(browser: string, targetUrl: string): Promise<boolean | void>;
+  /**
+   * O navegador é o padrão do sistema (onde a página de bloqueio abre)? `null` = desconhecido. Só no Windows,
+   * onde o redirecionamento abre uma aba nova pelo navegador padrão (W11a).
+   */
+  isDefaultBrowser?(browser: string): boolean | null;
 }
 
 /** Compatibilidade para concessão temporária com `target` (canônico) ou `domain` (legado). */

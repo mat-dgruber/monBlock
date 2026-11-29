@@ -6,6 +6,7 @@ import {
   WindowsBrowserTabAdapter,
   WindowsBrowserWatcher,
   cleanBrowserTitle,
+  readWindowsDefaultBrowser,
   type ActiveTabSnapshot,
   type BrowserTabAdapter,
 } from '../../src/enforcers/windows-watcher.js';
@@ -312,9 +313,16 @@ describe('Cooldown de 3 s e limite de 3 redirecionamentos por minuto (plano 2026
     expect(adapter.redirects).toHaveLength(2);
   });
 
-  it('no máximo 3 redirecionamentos por minuto por regra: sem enxurrada de abas', async () => {
-    // Arrange: o título continua bloqueado (ex.: navegador padrão diferente, a aba nova não vem para a frente).
-    const adapter = new Fake();
+  /** Navegador em primeiro plano diferente do padrão: a página de bloqueio abre no outro e não vem para a frente. */
+  class FakeOtherDefault extends Fake {
+    isDefaultBrowser() {
+      return false;
+    }
+  }
+
+  it('navegador em primeiro plano não é o padrão: no máximo 3 redirecionamentos por minuto (sem enxurrada de abas)', async () => {
+    // Arrange: o título continua bloqueado, porque a aba nova abre no outro navegador.
+    const adapter = new FakeOtherDefault();
     adapter.tab = pornTab;
     const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
 
@@ -325,27 +333,39 @@ describe('Cooldown de 3 s e limite de 3 redirecionamentos por minuto (plano 2026
     expect(adapter.redirects).toHaveLength(3);
   });
 
-  it('página de bloqueio vista e fechada pela pessoa não conta no limite: volta toda vez (teste real no Dia)', async () => {
-    // Arrange
-    const adapter = new Fake();
+  it('navegador em primeiro plano é o padrão: sem limite, mesmo fechando a página em menos de 1 s (teste real no Dia)', async () => {
+    // Arrange: a vigia só vê a aba ruim, porque a página de bloqueio some antes do próximo ciclo.
+    const adapter = new (class extends Fake {
+      isDefaultBrowser() {
+        return true;
+      }
+    })();
+    adapter.tab = pornTab;
     const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
-    const blockPage: ActiveTabSnapshot = { browser: 'dia', url: '', title: 'Página pausada — monBlock - Dia' };
 
-    // Act: 5 ciclos "aba ruim → página de bloqueio na frente → pessoa fecha" em 20 s.
-    for (let i = 0; i < 5; i++) {
-      adapter.tab = pornTab;
-      await watcher.inspectOnce(i * 4000);
-      adapter.tab = blockPage;
-      await watcher.inspectOnce(i * 4000 + 500);
-    }
+    // Act
+    for (let t = 0; t <= 30_000; t += 3100) await watcher.inspectOnce(t);
+
+    // Assert: um redirecionamento a cada ciclo depois do cooldown (10 ciclos em 30 s).
+    expect(adapter.redirects).toHaveLength(10);
+  });
+
+  it('navegador padrão desconhecido: sem limite (deixar a aba bloqueada à vista é pior que abas extras)', async () => {
+    // Arrange: o Fake não implementa isDefaultBrowser.
+    const adapter = new Fake();
+    adapter.tab = pornTab;
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+
+    // Act
+    for (let t = 0; t <= 30_000; t += 3100) await watcher.inspectOnce(t);
 
     // Assert
-    expect(adapter.redirects).toHaveLength(5);
+    expect(adapter.redirects).toHaveLength(10);
   });
 
   it('o limite é por janela deslizante: depois de 1 minuto do primeiro, volta a redirecionar', async () => {
     // Arrange
-    const adapter = new Fake();
+    const adapter = new FakeOtherDefault();
     adapter.tab = pornTab;
     const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
 
@@ -361,7 +381,7 @@ describe('Cooldown de 3 s e limite de 3 redirecionamentos por minuto (plano 2026
 
   it('o limite é por regra: outra regra no mesmo minuto não fica presa', async () => {
     // Arrange
-    const adapter = new Fake();
+    const adapter = new FakeOtherDefault();
     const rules = { ...adult, keywords: ['cassino'] };
     const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => rules });
 
@@ -373,5 +393,54 @@ describe('Cooldown de 3 s e limite de 3 redirecionamentos por minuto (plano 2026
 
     // Assert
     expect(adapter.redirects).toHaveLength(4);
+  });
+});
+
+describe('Navegador padrão do Windows (para o limite de redirecionamentos)', () => {
+  it('lê o executável do comando de abertura do ProgId de https (Dia da Store)', () => {
+    // Arrange: saídas reais do reg.exe nesta máquina (pt-BR).
+    const userChoice = '\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice\r\n    ProgId    REG_SZ    AppX06t8cqx9d904cfge7fcsqyy8ctnn6t1s\r\n\r\n';
+    const command = '\r\nHKEY_CLASSES_ROOT\\AppX06t8cqx9d904cfge7fcsqyy8ctnn6t1s\\shell\\open\\command\r\n    (Padrão)    REG_SZ    "C:\\Program Files\\WindowsApps\\TheBrowserCompany.Dia_1.7.4.2_x64__ttt1ap7aakyb4\\Dia.exe"\r\n\r\n';
+    const reg = vi.fn((args: string[]) => (args[1].endsWith('UserChoice') ? userChoice : command));
+
+    // Act
+    const browser = readWindowsDefaultBrowser(reg);
+
+    // Assert
+    expect(browser).toBe('dia');
+    expect(reg).toHaveBeenCalledWith(['query', 'HKCR\\AppX06t8cqx9d904cfge7fcsqyy8ctnn6t1s\\shell\\open\\command', '/ve']);
+  });
+
+  it('comando com argumentos e sem aspas (Chrome: ... chrome.exe --single-argument %1)', () => {
+    const reg = (args: string[]) =>
+      args[1].endsWith('UserChoice')
+        ? '    ProgId    REG_SZ    ChromeHTML\r\n'
+        : '    (Default)    REG_SZ    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --single-argument %1\r\n';
+    expect(readWindowsDefaultBrowser(reg)).toBe('chrome');
+  });
+
+  it('erro no reg.exe ou saída inesperada: desconhecido (null)', () => {
+    expect(readWindowsDefaultBrowser(() => { throw new Error('ERRO'); })).toBeNull();
+    expect(readWindowsDefaultBrowser(() => 'nada aqui')).toBeNull();
+  });
+
+  it('o adaptador compara o navegador em primeiro plano com o padrão (cache de 60 s)', () => {
+    // Arrange
+    let now = 0;
+    const read = vi.fn(() => 'dia');
+    const adapter = new WindowsBrowserTabAdapter({ helper: { probe: async () => null }, defaultBrowser: read, now: () => now });
+
+    // Act / Assert
+    expect(adapter.isDefaultBrowser('dia')).toBe(true);
+    expect(adapter.isDefaultBrowser('chrome')).toBe(false);
+    expect(read).toHaveBeenCalledTimes(1);
+    now = 61_000;
+    adapter.isDefaultBrowser('dia');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('sem leitor ou leitura desconhecida: null', () => {
+    expect(new WindowsBrowserTabAdapter({ helper: { probe: async () => null } }).isDefaultBrowser('dia')).toBeNull();
+    expect(new WindowsBrowserTabAdapter({ helper: { probe: async () => null }, defaultBrowser: () => null }).isDefaultBrowser('dia')).toBeNull();
   });
 });
