@@ -67,6 +67,8 @@ export interface MonBlockPersistentState {
   cleanShutdown?: boolean;
   /** Debounce do aviso de adulteração (1 por hora). */
   lastDriftAlertMs?: number;
+  /** Fase 4.3: último aviso ao Ajudante do cooldown de emergência em curso (1 no início e 1 a cada 24 h). */
+  lastCooldownAlert?: { startedAtMs: number; atMs: number };
   /** Bot do Telegram do usuário (T0): o token fica só no cofre do daemon e nunca sai por IPC. */
   telegramBot?: { token: string; username: string; setAtMs: number };
   /** Pedidos de liberação ao Ajudante (T1); transições gravadas junto do estado. */

@@ -8,6 +8,7 @@
  */
 
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { TelegramPartnerClient, type TelegramTransportAdapter, type TelegramUpdate } from './telegram-client.js';
 import { createRequest, decideRequest, expireStale, isSafePermanentDomain, MAX_ALLOWLIST_ENTRIES, MAX_PERMANENT_PER_DAY, type DecisionKind } from './unblock-requests.js';
 import { TrustedClock } from './trusted-clock.js';
@@ -23,6 +24,7 @@ import {
   type UnlockDuration,
 } from '../domain/partner-guard.js';
 import {
+  evaluateUrlAndTitle,
   sanitizeAndNormalizeUrl,
   validateBatchDomains,
 } from '../domain/rule-engine.js';
@@ -367,6 +369,16 @@ function maskTelegramChatId(chatId?: string): string | undefined {
   return `${'*'.repeat(trimmed.length - 4)}${trimmed.slice(-4)}`;
 }
 
+/**
+ * Fase 4.1: alvo de uma liberação vinda do IPC. Só um domínio específico e válido; curinga (`*`),
+ * vazio ou texto que não vira domínio retornam `null` (o pedido é recusado, nada é consumido).
+ */
+export function resolveGrantTarget(raw: string | undefined): string | null {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed || trimmed.includes('*')) return null;
+  return sanitizeAndNormalizeUrl(trimmed)?.domain ?? null;
+}
+
 // MARK: - Implementação MonBlockDaemon
 
 export interface PendingPairingState {
@@ -396,6 +408,11 @@ export interface MonBlockDaemonOptions {
   /** Drift que não vem do enforcer, somado no watchdog (ex.: `ipc:dacl` no Windows, W4). */
   extraDrift?: () => string[];
   /**
+   * Fase 4.3: instante do último boot do SO (`Date.now() - os.uptime() * 1000`). Uma lacuna de heartbeat
+   * sem boot dentro dela é o serviço parado com o PC ligado, mesmo com `cleanShutdown`.
+   */
+  osBootTimeMs?: () => number;
+  /**
    * B2: assina as regras atuais (sem grants nem segredos) para o app usar no boot com o daemon fora.
    * Vai no `GET_STATE` como `rulesSnapshot`.
    */
@@ -419,6 +436,7 @@ export class MonBlockDaemon {
   private readonly onUninstalled?: () => void;
   private readonly checkBrowserProfile?: () => Promise<boolean | null>;
   private readonly extraDrift?: () => string[];
+  private readonly osBootTimeMs: () => number;
   private readonly signRulesSnapshot?: (rules: ProtectionRuleset) => { payload: string; sig: string };
   private browserProfileInstalled: boolean | null = null;
   private profileCheck: Promise<void> | null = null;
@@ -438,6 +456,7 @@ export class MonBlockDaemon {
     this.onUninstalled = options.onUninstalled;
     this.checkBrowserProfile = options.checkBrowserProfile;
     this.extraDrift = options.extraDrift;
+    this.osBootTimeMs = options.osBootTimeMs ?? (() => Date.now() - os.uptime() * 1000);
     this.signRulesSnapshot = options.signRulesSnapshot;
   }
 
@@ -588,13 +607,29 @@ export class MonBlockDaemon {
 
     const alerts: string[] = [];
     const iso = (ms: number) => new Date(ms).toISOString();
-    if (
-      this.firstTick &&
-      state.lastHeartbeatMs !== undefined &&
-      !state.cleanShutdown &&
-      trustedNow - state.lastHeartbeatMs > 15 * 60_000
-    ) {
-      alerts.push(`⚠️ monBlock ficou inativo de ${iso(state.lastHeartbeatMs)} até ${iso(trustedNow)} (UTC).`);
+    if (this.firstTick && state.lastHeartbeatMs !== undefined && trustedNow - state.lastHeartbeatMs > 15 * 60_000) {
+      // Fase 4.3: desligamento limpo só explica a lacuna se o SO reiniciou dentro dela. Sem boot,
+      // alguém parou o serviço com o PC ligado (o SIGTERM do `sc stop` também marca cleanShutdown).
+      const rebootedInGap = this.osBootTimeMs() > state.lastHeartbeatMs;
+      if (!state.cleanShutdown || !rebootedInGap) {
+        alerts.push(
+          `⚠️ monBlock ficou inativo de ${iso(state.lastHeartbeatMs)} até ${iso(trustedNow)} (UTC)` +
+            (rebootedInGap ? '.' : ', com o computador ligado (o serviço foi parado).')
+        );
+      }
+    }
+    let lastCooldownAlert = state.lastCooldownAlert;
+    const cooldownStart = state.cooldown.startedAtMs;
+    if (state.paired && cooldownStart !== null && cooldownStart !== undefined) {
+      const cd = evaluateEmergencyCooldown(new Date(cooldownStart).toISOString(), trustedNow);
+      const isNew = lastCooldownAlert?.startedAtMs !== cooldownStart;
+      if (!cd.unlocked && (isNew || trustedNow - lastCooldownAlert!.atMs >= 24 * 3600_000)) {
+        alerts.push(
+          `⏳ Foi iniciada a espera de 72 h para desinstalar o monBlock sem você (início ${iso(cooldownStart)} UTC). ` +
+            `Faltam ${cd.remainingHours} h. Se não foi combinado, converse com a pessoa.`
+        );
+        lastCooldownAlert = { startedAtMs: cooldownStart, atMs: trustedNow };
+      }
     }
     let lastDriftAlertMs = state.lastDriftAlertMs;
     if (drift.length > 0 && (lastDriftAlertMs === undefined || trustedNow - lastDriftAlertMs >= 3600_000)) {
@@ -609,6 +644,7 @@ export class MonBlockDaemon {
       lastHeartbeatMs: trustedNow,
       cleanShutdown: false,
       lastDriftAlertMs,
+      ...(lastCooldownAlert ? { lastCooldownAlert } : {}),
     });
     if (telegram && chatId) {
       for (const text of alerts) await telegram.sendAlert(text, chatId);
@@ -1209,7 +1245,10 @@ export class MonBlockDaemon {
           {
             domain: normalized.domain,
             reason: cmd.reason ?? '',
-            ruleLabel: cmd.ruleLabel?.trim() || 'Regra do monBlock',
+            // Fase 4.5: o rótulo que o Ajudante lê vem das regras do daemon, nunca do texto do app.
+            ruleLabel:
+              evaluateUrlAndTitle({ url: normalized.cleanUrl, title: cmd.title ?? '', state: state.rules }).ruleLabel ??
+              'Regra do monBlock',
             requestedMinutes: cmd.durationMinutes ?? 15,
             challengeCode,
           },
@@ -1296,7 +1335,7 @@ export class MonBlockDaemon {
             paired: state.paired,
             pending: false,
             partnerName: state.paired ? 'Pareado' : undefined,
-            telegramChatId: state.partnerCredentials?.telegramChatId,
+            telegramChatId: maskTelegramChatId(state.partnerCredentials?.telegramChatId),
           };
         }
 
@@ -1306,7 +1345,7 @@ export class MonBlockDaemon {
             paired: state.paired,
             pending: true,
             partnerName: this.pendingPairing.partnerName,
-            telegramChatId: this.pendingPairing.telegramChatId,
+            telegramChatId: maskTelegramChatId(this.pendingPairing.telegramChatId),
           };
         }
 
@@ -1437,7 +1476,7 @@ export class MonBlockDaemon {
             paired: state.paired,
             pending: true,
             partnerName: this.pendingPairing.partnerName,
-            telegramChatId: this.pendingPairing.telegramChatId,
+            telegramChatId: maskTelegramChatId(this.pendingPairing.telegramChatId),
             ...(pollRes.error ? { error: pollRes.error } : {}),
           };
         } finally {
@@ -1628,6 +1667,18 @@ export class MonBlockDaemon {
           );
         }
 
+        // Fase 4.1: o alvo vem do pedido salvo com esse código; sem pedido, só um domínio específico.
+        const savedRequest = (state.unblockRequests ?? []).find((r) => r.challengeCode === cmd.challengeCode?.trim().toUpperCase());
+        const offlineTarget = resolveGrantTarget(savedRequest?.domain ?? cmd.target);
+        if (!offlineTarget) {
+          return buildProblem(
+            400,
+            'Alvo da Liberação Inválido',
+            'Informe um domínio específico: a liberação de tudo (*) não é aceita por esta via.',
+            '/ipc/monblockd/verify-offline-token'
+          );
+        }
+
         const usedSet = new Set(state.partnerCredentials.usedTokens);
         const verification = verifyChallengeToken({
           secret: state.partnerCredentials.hmacSecret,
@@ -1652,13 +1703,8 @@ export class MonBlockDaemon {
               ? 60 * 60_000
               : 365 * 24 * 3600 * 1000;
 
-        const normalizedTarget =
-          !cmd.target || cmd.target.trim() === '*'
-            ? '*'
-            : (sanitizeAndNormalizeUrl(cmd.target)?.domain ?? cmd.target.trim().toLowerCase());
-
         const grant: TemporaryGrant = {
-          target: normalizedTarget,
+          target: offlineTarget,
           expiresAtMs: now + durationMs,
         };
 
@@ -1694,6 +1740,17 @@ export class MonBlockDaemon {
           );
         }
 
+        // Fase 4.1: o código de emergência libera um domínio por 1 h, nunca tudo (*).
+        const recoveryTarget = resolveGrantTarget(cmd.target);
+        if (!recoveryTarget) {
+          return buildProblem(
+            400,
+            'Alvo da Liberação Inválido',
+            'Informe um domínio específico: a liberação de tudo (*) não é aceita por esta via.',
+            '/ipc/monblockd/verify-recovery-code'
+          );
+        }
+
         const candidate = cmd.code.trim().toUpperCase();
         const hashes = state.partnerCredentials.recoveryCodeHashes;
         let matchIndex = -1;
@@ -1714,13 +1771,8 @@ export class MonBlockDaemon {
         }
 
         const remainingHashes = hashes.filter((_, idx) => idx !== matchIndex);
-        const normalizedTarget =
-          !cmd.target || cmd.target.trim() === '*'
-            ? '*'
-            : (sanitizeAndNormalizeUrl(cmd.target)?.domain ?? cmd.target.trim().toLowerCase());
-
         const grant: TemporaryGrant = {
-          target: normalizedTarget,
+          target: recoveryTarget,
           expiresAtMs: now + 60 * 60_000,
         };
 

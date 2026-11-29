@@ -15,6 +15,7 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process';
+import { systemExe } from './windows-system-exe.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -194,7 +195,7 @@ export function defaultWindowsCommandExecutor(
 ): (cmd: string, args: string[]) => Promise<void> {
   return async (cmd: string, args: string[]): Promise<void> => {
     if (platform !== 'win32') return;
-    await execFileAsync(cmd, args, { timeout: 30_000, windowsHide: true });
+    await execFileAsync(systemExe(cmd), args, { timeout: 30_000, windowsHide: true });
   };
 }
 
@@ -203,7 +204,7 @@ export function defaultWindowsRegistryReader(
 ): (cliKey: string) => string | null {
   if (platform !== 'win32') return () => null;
   return (cliKey) =>
-    execFileSync('reg', ['query', cliKey, '/s'], { encoding: 'utf8', timeout: 5_000, windowsHide: true });
+    execFileSync(systemExe('reg'), ['query', cliKey, '/s'], { encoding: 'utf8', timeout: 5_000, windowsHide: true });
 }
 
 const sameValue = (a: RegValue | undefined, b: RegValue): boolean => a?.type === b.type && a.data === b.data;

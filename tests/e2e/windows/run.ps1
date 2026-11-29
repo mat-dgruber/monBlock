@@ -65,11 +65,26 @@ $installDir = Join-Path $env:ProgramFiles 'monBlock'
 $dataDir = Join-Path $env:ProgramData 'monBlock'
 
 try {
+  # 0. Fase 4.2: DATA_DIR pre-criado por usuario comum (dono e ACE dele). A instalacao poe em quarentena.
+  $userSid = (New-Object Security.Principal.NTAccount("$env:COMPUTERNAME\mbe2e")).Translate([Security.Principal.SecurityIdentifier]).Value
+  New-Item -ItemType Directory -Force (Join-Path $dataDir 'db') | Out-Null
+  Set-Content (Join-Path $dataDir 'db\plantado.txt') 'x'
+  icacls $dataDir /grant "*${userSid}:(OI)(CI)(F)" /T /Q | Out-Null
+  icacls $dataDir /setowner "*$userSid" /T /C /Q | Out-Null
+
   # 1. Instalacao silenciosa.
   $p = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$work\setup.log" -Wait -PassThru
   Check 'setup.exitcode' ($p.ExitCode -eq 0) $p.ExitCode
   $svc = Get-CimInstance Win32_Service -Filter "Name='monblockd'"
   Check 'servico.running' ($svc.State -eq 'Running') $svc.State
+  $quarantine = Get-ChildItem $env:ProgramData -Directory -Filter 'monBlock.quarentena-*' | Select-Object -First 1
+  Check 'datadir.quarentena' ($null -ne $quarantine -and (Test-Path (Join-Path $quarantine.FullName 'db\plantado.txt'))) $quarantine
+  $acl = ([IO.DirectoryInfo]::new($dataDir)).GetAccessControl()
+  $sid = [Security.Principal.SecurityIdentifier]
+  $aceSids = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object { $_.IdentityReference.Value })
+  Check 'datadir.dono_admin' ($acl.GetOwner($sid).Value -eq 'S-1-5-32-544') $acl.GetOwner($sid).Value
+  Check 'datadir.sem_ace_do_usuario' (-not ($aceSids | Where-Object { $_ -notin 'S-1-5-18', 'S-1-5-32-544' })) ($aceSids -join ',')
+  Check 'datadir.sem_plantado' (-not (Test-Path (Join-Path $dataDir 'db\plantado.txt')))
   Check 'servico.localsystem' ($svc.StartName -eq 'LocalSystem') $svc.StartName
   Check 'servico.auto' ($svc.StartMode -eq 'Auto') $svc.StartMode
   Check 'pipe' ($null -ne (WaitFor { PipeUp } 20))
@@ -190,6 +205,7 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
 } catch {
   Check 'excecao' $false $_.Exception.Message
 } finally {
+  Get-ChildItem $env:ProgramData -Directory -Filter 'monBlock.quarentena-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
   net user mbe2e /delete | Out-Null
   $results | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $work 'e2e-results.json')
   Get-Content "$env:ProgramData\monBlock-uninstall.log" -ErrorAction SilentlyContinue | Write-Host

@@ -16,6 +16,7 @@ import { createIpcServer, type IpcServer } from './ipc-server.js';
 import { pipeAclHook } from './pipe-acl.js';
 import { loadOrCreateDaemonIdentity, signSnapshot } from './secure-channel.js';
 import { scheduleWindowsUninstall } from './windows-uninstall.js';
+import { systemExe } from '../enforcers/windows-system-exe.js';
 import { MonBlockDaemon } from './monblockd.js';
 import { TrustedClock } from './trusted-clock.js';
 import {
@@ -114,7 +115,7 @@ export function isPrivileged(
 ): boolean {
   if (platform !== 'win32') return getuid?.() === 0;
   try {
-    const whoami = path.win32.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
+    const whoami = systemExe('whoami', env);
     const out = execFn(whoami, ['/groups'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
     return /S-1-16-(16384|12288)\b/.test(out);
   } catch {
@@ -127,37 +128,54 @@ export function shouldCheckBrowserProfile(platform: NodeJS.Platform, privileged:
   return platform === 'darwin' && privileged;
 }
 
-/** Users, Everyone e Authenticated Users: nenhum pode ter ACE no DATA_DIR (cofre e estado). */
+/** Users, Everyone e Authenticated Users: removidos explicitamente na correção. */
 const FORBIDDEN_DATA_DIR_SIDS = ['S-1-5-32-545', 'S-1-1-0', 'S-1-5-11'];
+/** Fase 4.2: lista de PERMISSÃO. Só SYSTEM e Administradores são dono ou têm ACE no DATA_DIR e abaixo. */
+const ALLOWED_DATA_DIR_SIDS = ['S-1-5-18', 'S-1-5-32-544'];
 
 /**
- * W20: o `umask` não vale no Windows, então a ACL do DATA_DIR é conferida no boot. Lê por SID
- * (a saída do `icacls` é localizada), corrige com `icacls` e relê. `failed` = não abrir o cofre.
+ * W20 + fase 4.2: o `umask` não vale no Windows, então o DATA_DIR é conferido no boot, da raiz até
+ * o último arquivo (`db`, `run`, cofres...). Lê por SID (a saída do `icacls` é localizada):
+ * - **dono** fora de SY/BA também é inseguro (o dono reescreve a DACL quando quiser);
+ * - **ACE** de qualquer SID fora da lista de permissão é inseguro.
+ * Corrige com `icacls` (dono BA, DACL só SY/BA sem herança, filhos herdando dela) e relê.
+ * `failed` = não abrir o cofre.
  */
-export function ensureDataDirAcl(dir: string, execFn: ExecFn = execFileSync as unknown as ExecFn): 'ok' | 'fixed' | 'failed' {
-  const readSids = (): string[] => {
+export function ensureDataDirAcl(
+  dir: string,
+  execFn: ExecFn = execFileSync as unknown as ExecFn,
+  env: NodeJS.ProcessEnv = process.env,
+  hasChildren: (d: string) => boolean = (d) => fs.readdirSync(d).length > 0
+): 'ok' | 'fixed' | 'failed' {
+  const opts = { encoding: 'utf8' as const, timeout: 20_000, windowsHide: true };
+  const readEntries = (): string[] => {
     const literal = dir.replace(/'/g, "''");
     // .NET direto e não `Get-Acl`: o módulo Microsoft.PowerShell.Security não carrega quando o
     // powershell.exe herda o PSModulePath do PowerShell 7 (visto na validação da F2).
     const script =
-      `[IO.DirectoryInfo]::new('${literal}').GetAccessControl().GetAccessRules($true, $true, ` +
-      `[Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }`;
-    const out = execFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8',
-      timeout: 10_000,
-      windowsHide: true,
-    });
+      `$r = [IO.DirectoryInfo]::new('${literal}'); $sid = [Security.Principal.SecurityIdentifier]; ` +
+      `foreach ($i in @($r) + @($r.EnumerateFileSystemInfos('*', [IO.SearchOption]::AllDirectories))) { ` +
+      `$a = $i.GetAccessControl(); 'O:' + $a.GetOwner($sid).Value; ` +
+      `$a.GetAccessRules($true, $true, $sid) | ForEach-Object { 'A:' + $_.IdentityReference.Value } }`;
+    const out = execFn(systemExe('powershell', env), ['-NoProfile', '-NonInteractive', '-Command', script], opts);
     return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   };
-  const insecure = (sids: string[]) => sids.some((s) => FORBIDDEN_DATA_DIR_SIDS.includes(s));
+  // Saída vazia ou fora do formato também é insegura: sem prova de dono, nada de abrir o cofre.
+  const insecure = (lines: string[]) =>
+    !lines.some((l) => l.startsWith('O:')) ||
+    lines.some((l) => !/^[OA]:/.test(l) || !ALLOWED_DATA_DIR_SIDS.includes(l.slice(2)));
   try {
-    if (!insecure(readSids())) return 'ok';
+    if (!insecure(readEntries())) return 'ok';
+    const icacls = systemExe('icacls', env);
+    execFn(icacls, [dir, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q'], opts);
     execFn(
-      'icacls',
+      icacls,
       [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)(F)', '*S-1-5-32-544:(OI)(CI)(F)', '/remove:g', ...FORBIDDEN_DATA_DIR_SIDS.map((s) => `*${s}`)],
-      { encoding: 'utf8', timeout: 10_000, windowsHide: true }
+      opts
     );
-    return insecure(readSids()) ? 'failed' : 'fixed';
+    // Filhos: só a herança da raiz (some ACE explícito que alguém deixou num arquivo ou em `db`).
+    if (hasChildren(dir)) execFn(icacls, [path.win32.join(dir, '*'), '/reset', '/T', '/C', '/Q'], opts);
+    return insecure(readEntries()) ? 'failed' : 'fixed';
   } catch {
     return 'failed';
   }

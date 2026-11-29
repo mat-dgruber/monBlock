@@ -12,6 +12,19 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - **Categorias em maiúsculas passavam pela catraca (B1):** `["ADULT"]` desligava o bloqueio adulto sem o Ajudante. A entrada do `MUTATE_RULES` agora é validada e normalizada, e os estados antigos são corrigidos na subida.
 - **Senha do Ajudante:** entra no limite de tentativas também no `MUTATE_RULES`.
 - **Cofres em falha de E/S (B3):** antivírus ou disco travando os cofres faziam o daemon gravar o estado padrão por cima e apagar as credenciais do Ajudante. Agora ele fica em somente-leitura, protegido pelo último estado bom, até os cofres voltarem.
+- **Liberações nunca viram "tudo liberado":**
+  - o código offline do Ajudante e o código de emergência recusam o curinga `*`, ou a falta de domínio, e não consomem o código;
+  - o código offline libera o domínio do pedido salvo com aquele desafio.
+- **DATA_DIR do Windows:**
+  - uma pasta `%ProgramData%\monBlock` pré-criada por usuário comum vai para `monBlock.quarentena-<data>` na instalação;
+  - o boot confere **dono e ACEs** da pasta e de tudo dentro dela por lista de permissão (só SYSTEM e Administradores).
+- **Novos alertas ao Ajudante:**
+  - a espera de 72 h para desinstalar foi iniciada (e um lembrete a cada 24 h);
+  - o serviço ficou parado com o computador ligado, mesmo com desligamento limpo.
+- **Windows:** `reg`, `icacls`, `ipconfig`, `powershell` e `whoami` rodam pelo caminho absoluto em `System32`, nunca pelo PATH.
+- **Dados ao app:**
+  - o status do pareamento mascara o chat do Telegram do Ajudante;
+  - o motivo do bloqueio enviado ao Ajudante é calculado pelo daemon, não vem do app.
 
 ### Adicionado
 - Windows, Camada 3 (ADR-0018):
