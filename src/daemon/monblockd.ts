@@ -55,6 +55,8 @@ export interface PublicSanitizedState {
   paired: boolean;
   /** Cofres com falha de E/S: o daemon protege com o último estado bom em memória e não grava (B3). */
   degraded?: boolean;
+  /** B2: regras assinadas pelo daemon, para o app usar no boot com o daemon fora (≤ 7 dias). */
+  rulesSnapshot?: { payload: string; sig: string };
   rules: ProtectionRuleset;
   cooldown: CooldownState;
   temporaryGrants: TemporaryGrant[];
@@ -393,6 +395,11 @@ export interface MonBlockDaemonOptions {
   checkBrowserProfile?: () => Promise<boolean | null>;
   /** Drift que não vem do enforcer, somado no watchdog (ex.: `ipc:dacl` no Windows, W4). */
   extraDrift?: () => string[];
+  /**
+   * B2: assina as regras atuais (sem grants nem segredos) para o app usar no boot com o daemon fora.
+   * Vai no `GET_STATE` como `rulesSnapshot`.
+   */
+  signRulesSnapshot?: (rules: ProtectionRuleset) => { payload: string; sig: string };
 }
 
 export class MonBlockDaemon {
@@ -412,6 +419,7 @@ export class MonBlockDaemon {
   private readonly onUninstalled?: () => void;
   private readonly checkBrowserProfile?: () => Promise<boolean | null>;
   private readonly extraDrift?: () => string[];
+  private readonly signRulesSnapshot?: (rules: ProtectionRuleset) => { payload: string; sig: string };
   private browserProfileInstalled: boolean | null = null;
   private profileCheck: Promise<void> | null = null;
   private lastProfileCheckMs = 0;
@@ -430,6 +438,7 @@ export class MonBlockDaemon {
     this.onUninstalled = options.onUninstalled;
     this.checkBrowserProfile = options.checkBrowserProfile;
     this.extraDrift = options.extraDrift;
+    this.signRulesSnapshot = options.signRulesSnapshot;
   }
 
   /**
@@ -441,6 +450,7 @@ export class MonBlockDaemon {
       version: state.version,
       paired: state.paired,
       ...(this.degraded ? { degraded: true } : {}),
+      ...(this.signRulesSnapshot ? { rulesSnapshot: this.signRulesSnapshot(state.rules) } : {}),
       rules: structuredClone(state.rules),
       cooldown: { ...state.cooldown },
       temporaryGrants: state.temporaryGrants.map((g) => ({ ...g })),

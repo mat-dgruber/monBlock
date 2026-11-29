@@ -134,6 +134,15 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
   $w21 = W21AsUser "$work\w21-real.json"
   Check 'w21.servico_real' ($w21 -match '"verified":\s*true') $w21
 
+  # 4b. B2 (ADR-0019): o daemon gravou a publica em {app} e um cliente que exige o canal cifrado conversa com ele.
+  $pub = Join-Path $installDir 'daemon.pub'
+  Check 'canal.publica_instalada' (Test-Path $pub)
+  $distUrl = 'file:///' + ((Join-Path $repo 'dist') -replace '\\', '/')
+  $channelCheck = Join-Path $repo 'tests\e2e\windows\channel-check.mjs'
+  function ChannelCheck([int]$secs) { (& $node $channelCheck $distUrl $pub $secs 2>$null | Select-Object -Last 1) }
+  $ch = ChannelCheck 15
+  Check 'canal.servico_real' ($ch -match '"online":true' -and $ch -match '"status":200') $ch
+
   # 5. taskkill no daemon: volta em <= 15 s (WinSW + acoes de falha do SCM).
   $old = DaemonPid
   taskkill /f /pid $old | Out-Null
@@ -148,9 +157,18 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
   $null = WaitFor { PipeUp } 15
   $w21imp = W21AsUser "$work\w21-imp.json"
   Check 'w21.impostor_recusado' ($w21imp -match '"verified":\s*false') $w21imp
-  Get-Process -Id $impProc.Id -ErrorAction SilentlyContinue | Stop-Process -Force
-  $null = WaitFor { -not (PipeUp) } 10
+  # B2: o canal recusa o impostor (nada sai do cliente).
+  $chImp = ChannelCheck 5
+  Check 'canal.impostor_recusado' ($chImp -match '"online":false') $chImp
+
+  # B2: pipe sequestrado. O servico sobe com o impostor segurando o pipe: nao pode morrer (segue
+  # aplicando o hosts) e, quando o impostor sai, abre o pipe sozinho numa nova tentativa.
   Start-Service monblockd
+  Start-Sleep -Seconds 12
+  Check 'canal.sequestro_servico_vivo' ((Get-Service monblockd).Status -eq 'Running' -and (Get-Content $hostsPath -Raw) -match 'MONBLOCK START') (Get-Service monblockd).Status
+  Get-Process -Id $impProc.Id -ErrorAction SilentlyContinue | Stop-Process -Force
+  $chBack = ChannelCheck 90
+  Check 'canal.sequestro_recupera' ($chBack -match '"online":true') $chBack
   Check 'servico.religado' ($null -ne (WaitFor { PipeUp } 20))
 
   # 7. Desinstalacao autorizada (W12): o mesmo agendamento que o daemon faz apos o UNINSTALL_AUTHORIZED

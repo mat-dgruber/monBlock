@@ -34,7 +34,8 @@ const waitOnline = async (c: DaemonClient) => {
   }
 };
 
-describe('entry do monblockd (modo dev, sem root)', () => {
+// Sobe um daemon real (cofres, hosts, identidade Ed25519): no runner Windows passa de 5 s.
+describe('entry do monblockd (modo dev, sem root)', { timeout: 20_000 }, () => {
   it('sobe com o layout da spec, aplica regras no boot e responde pelo socket', async () => {
     // Arrange
     root = fs.mkdtempSync(path.join(base, 'mbd-'));

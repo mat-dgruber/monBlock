@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIpcServer, type IpcServer } from './ipc-server.js';
 import { pipeAclHook } from './pipe-acl.js';
+import { loadOrCreateDaemonIdentity, signSnapshot } from './secure-channel.js';
 import { scheduleWindowsUninstall } from './windows-uninstall.js';
 import { MonBlockDaemon } from './monblockd.js';
 import { TrustedClock } from './trusted-clock.js';
@@ -231,6 +232,11 @@ export interface StartDaemonOptions {
   /** Pasta com `pipe-acl.ps1` (Windows, W4): `INSTALL_DIR` no SEA, `packaging/windows` em dev. */
   helpersDir?: string;
   onUninstalled?: () => void;
+  /**
+   * B2 (ADR-0019, Windows): onde gravar a pública Ed25519 do daemon. No SEA, ao lado do `monblockd.exe`
+   * (`%ProgramFiles%\monBlock`, só admin grava); sem ela, no DATA_DIR (dev). Fora do Windows: sem canal.
+   */
+  daemonPublicKeyPath?: string;
 }
 
 export interface RunningDaemon {
@@ -279,14 +285,26 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
     // Modo dev no Windows: nada de icacls/reg no sistema real; só o hosts sob o rootDir.
     ...(process.platform === 'win32' && !isRoot ? { commandExecutor: () => {}, registryReader: () => null } : {}),
   });
-  // Criado depois do daemon; o watchdog só lê o status da DACL (W4).
+  // B2: identidade do daemon para o canal cifrado (só Windows: no macOS o socket fica em diretório root 0750).
+  const identity =
+    process.platform === 'win32'
+      ? loadOrCreateDaemonIdentity(
+          path.join(layout.appSupportDir, 'daemon-ed25519.pem'),
+          options.daemonPublicKeyPath ?? path.join(layout.appSupportDir, 'daemon.pub')
+        )
+      : null;
+
+  // Criado depois do daemon; o watchdog só lê o status da DACL (W4) e se o pipe está aberto (B2).
   let ipc: IpcServer | undefined;
+  // Só depois de uma tentativa falha: o 1º tick roda antes do listen e não pode acusar drift falso.
+  let listenFailed = false;
   const daemon = new MonBlockDaemon({
     store,
     enforcer,
     clock: new TrustedClock(),
     onUninstalled: options.onUninstalled,
-    extraDrift: () => (ipc?.aclStatus() === 'failed' ? ['ipc:dacl'] : []),
+    signRulesSnapshot: identity ? (rules) => signSnapshot(rules, identity.privateKey, Date.now()) : undefined,
+    extraDrift: () => [...(ipc?.aclStatus() === 'failed' ? ['ipc:dacl'] : []), ...(listenFailed ? ['ipc:listen'] : [])],
     // Sem root o `profiles` não vê perfis de sistema e acusaria "ausente" por engano.
     checkBrowserProfile: shouldCheckBrowserProfile(process.platform, isRoot) ? () => checkBrowserProfileInstalled() : undefined,
   });
@@ -300,9 +318,10 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
   };
   await tick(); // regras aplicadas antes de aceitar conexões
 
-  try {
-    ipc = await createIpcServer({
+  const openIpc = () =>
+    createIpcServer({
       socketPath: layout.socketPath,
+      identity: identity?.privateKey,
       handle: async (cmd) => {
         const started = Date.now();
         try {
@@ -318,10 +337,24 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
           ? pipeAclHook(path.join(options.helpersDir, 'pipe-acl.ps1'))
           : undefined,
     });
-  } catch (err) {
-    throw new Error(`Falha ao abrir o socket ${layout.socketPath}: ${(err as Error).message}`);
-  }
-  if (isRoot && process.platform !== 'win32') fs.chownSync(layout.socketPath, 0, gid ?? 0);
+  // B2: se o pipe já foi criado por outro processo (sequestro com o daemon parado), o daemon NÃO morre:
+  // segue com o watchdog (hosts e políticas), tenta abrir o pipe de novo com backoff e o drift
+  // `ipc:listen` vira alerta ao Ajudante. Antes, a exceção derrubava o serviço em loop.
+  let listenRetry: NodeJS.Timeout | null = null;
+  let closing = false;
+  const tryListen = async (delayMs: number): Promise<void> => {
+    try {
+      ipc = await openIpc();
+      listenFailed = false;
+      if (isRoot && process.platform !== 'win32') fs.chownSync(layout.socketPath, 0, gid ?? 0);
+      if (delayMs > 5_000) console.error('[monblockd] pipe do IPC aberto depois de nova tentativa.');
+    } catch (err) {
+      listenFailed = true;
+      console.error(JSON.stringify({ level: 'error', event: 'ipc.listen_failed', socket: layout.socketPath, err: (err as Error).message, retryInMs: delayMs }));
+      if (!closing) listenRetry = setTimeout(() => void tryListen(Math.min(delayMs * 2, 60_000)), delayMs);
+    }
+  };
+  await tryListen(5_000);
 
   const blockServer =
     options.blockServerPort === null
@@ -375,9 +408,11 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
     layout,
     close: async () => {
       clearInterval(timer);
+      closing = true;
+      if (listenRetry) clearTimeout(listenRetry);
       polling = false;
       await daemon.shutdown();
-      await ipc.close();
+      await ipc?.close();
       await new Promise<void>((resolve) => (blockServer ? blockServer.close(() => resolve()) : resolve()));
     },
   };
@@ -406,6 +441,8 @@ export async function main(): Promise<void> {
     helpersDir: isSea()
       ? path.dirname(process.execPath)
       : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packaging/windows'),
+    // B2: `{app}\daemon.pub` no instalado (o app lê de `{app}\app\..\daemon.pub`); em dev, no DATA_DIR.
+    daemonPublicKeyPath: isSea() ? path.join(path.dirname(process.execPath), 'daemon.pub') : undefined,
     // Desacoplado e fora do grupo de processos: o `bootout` do job não pode matar o desinstalador.
     onUninstalled: () => {
       if (!isRoot || rootDir) return console.error('[monblockd] desinstalação autorizada (modo dev: nada removido).');
