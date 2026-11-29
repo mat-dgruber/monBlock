@@ -20,6 +20,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { POLICY_DOMAIN_LIMIT } from '../domain/categories.js';
 import type { ProtectionRuleset } from '../storage/state-store.js';
+import { FAMILY_DNS_DOH_TEMPLATE, familyDnsFor } from './browser-policy-enforcer.js';
 import { applyAtomicHostsBlock, buildManagedHostsContent, rollbackHostsFromBackup } from './hosts-enforcer.js';
 import {
   resolveEffectiveBlockedDomains,
@@ -58,12 +59,23 @@ export type RegValue = { type: 'REG_SZ'; data: string } | { type: 'REG_DWORD'; d
  * Uma chave gerenciada: valores que o monBlock grava. `exact` = a chave é toda nossa (listas):
  * qualquer valor extra é drift. Sem `exact` (raiz do navegador) valores alheios são ignorados.
  * `recreate` = apagar a chave (`[-…]`) antes de gravar; `deleteKey` é a chave apagada.
+ * `absent` = valores que o monBlock gravou em outro estado e que agora têm de sumir (`"nome"=-` no `.reg`;
+ * presente no Registro = drift). Ex.: `DnsOverHttpsTemplates` com o DNS família desligado.
  */
 export interface ManagedRegistryKey {
   key: string;
   values: Map<string, RegValue>;
   exact: boolean;
   deleteKey?: string;
+  absent?: string[];
+}
+
+/** Entrada do modelo de Registro; `familyDns` ausente = desligado. */
+export interface WindowsPolicyParams {
+  blockedDomains: string[];
+  allowlistDomains: string[];
+  lockIncognito: boolean;
+  familyDns?: boolean;
 }
 
 const dword = (on: boolean): RegValue => ({ type: 'REG_DWORD', data: on ? 1 : 0 });
@@ -71,23 +83,16 @@ const list = (items: string[], fmt: (d: string) => string = (d) => d): Map<strin
   new Map(items.map((d, i) => [String(i + 1), { type: 'REG_SZ', data: fmt(d) }]));
 
 /** Modelo único do que deve estar no Registro: gera o `.reg` e é a referência do drift. */
-export function buildManagedRegistry(params: {
-  blockedDomains: string[];
-  allowlistDomains: string[];
-  lockIncognito: boolean;
-}): ManagedRegistryKey[] {
+export function buildManagedRegistry(params: WindowsPolicyParams): ManagedRegistryKey[] {
+  const family = params.familyDns === true;
   const keys: ManagedRegistryKey[] = [];
   for (const root of WINDOWS_CHROMIUM_REGISTRY_KEYS) {
     // O Edge não reconhece IncognitoModeAvailability (edge://policy mostra "Erro"); o dele é InPrivateModeAvailability.
     const incognitoPolicy = root.endsWith('\\Microsoft\\Edge') ? 'InPrivateModeAvailability' : 'IncognitoModeAvailability';
-    keys.push({
-      key: root,
-      exact: false,
-      values: new Map<string, RegValue>([
-        ['DnsOverHttpsMode', { type: 'REG_SZ', data: 'off' }],
-        [incognitoPolicy, dword(params.lockIncognito)],
-      ]),
-    });
+    const values = new Map<string, RegValue>([['DnsOverHttpsMode', { type: 'REG_SZ', data: family ? 'secure' : 'off' }]]);
+    if (family) values.set('DnsOverHttpsTemplates', { type: 'REG_SZ', data: FAMILY_DNS_DOH_TEMPLATE });
+    values.set(incognitoPolicy, dword(params.lockIncognito));
+    keys.push({ key: root, exact: false, values, ...(family ? {} : { absent: ['DnsOverHttpsTemplates'] }) });
     for (const name of ['URLBlocklist', 'URLAllowlist'] as const) {
       const items = name === 'URLBlocklist' ? params.blockedDomains : params.allowlistDomains;
       keys.push({ key: `${root}\\${name}`, exact: true, values: list(items), deleteKey: `${root}\\${name}` });
@@ -97,14 +102,26 @@ export function buildManagedRegistry(params: {
   const pattern = (d: string) => `*://*.${d}/*`;
   keys.push(
     { key: ff, exact: false, values: new Map([['DisablePrivateBrowsing', dword(params.lockIncognito)]]) },
-    {
-      key: `${ff}\\DNSOverHTTPS`,
-      exact: false,
-      values: new Map([
-        ['Enabled', dword(false)],
-        ['Locked', dword(true)],
-      ]),
-    },
+    family
+      ? {
+          key: `${ff}\\DNSOverHTTPS`,
+          exact: false,
+          values: new Map<string, RegValue>([
+            ['Enabled', dword(true)],
+            ['ProviderURL', { type: 'REG_SZ', data: FAMILY_DNS_DOH_TEMPLATE }],
+            ['Locked', dword(true)],
+            ['Fallback', dword(false)],
+          ]),
+        }
+      : {
+          key: `${ff}\\DNSOverHTTPS`,
+          exact: false,
+          values: new Map<string, RegValue>([
+            ['Enabled', dword(false)],
+            ['Locked', dword(true)],
+          ]),
+          absent: ['ProviderURL', 'Fallback'],
+        },
     // Block e Exceptions saem de uma só deleção do WebsiteFilter.
     { key: `${ff}\\WebsiteFilter\\Block`, exact: true, values: list(params.blockedDomains, pattern), deleteKey: `${ff}\\WebsiteFilter` },
     { key: `${ff}\\WebsiteFilter\\Exceptions`, exact: true, values: list(params.allowlistDomains, pattern) }
@@ -117,11 +134,7 @@ const escapeRegString = (s: string): string => s.replace(/\\/g, '\\\\').replace(
 /**
  * Manifesto `.reg` (Windows Registry Editor Version 5.00), CRLF, sem BOM (UTF-8 com BOM falha, S0/P2).
  */
-export function generateWindowsRegistryManifest(params: {
-  blockedDomains: string[];
-  allowlistDomains: string[];
-  lockIncognito: boolean;
-}): string {
+export function generateWindowsRegistryManifest(params: WindowsPolicyParams): string {
   const lines: string[] = ['Windows Registry Editor Version 5.00', ''];
   for (const k of buildManagedRegistry(params)) {
     if (k.deleteKey) lines.push(`[-${toRegFileKey(k.deleteKey)}]`, '');
@@ -132,6 +145,8 @@ export function generateWindowsRegistryManifest(params: {
       const data = v.type === 'REG_DWORD' ? `dword:${v.data.toString(16).padStart(8, '0')}` : `"${escapeRegString(v.data)}"`;
       lines.push(`"${escapeRegString(name)}"=${data}`);
     }
+    // Remoção de valor no .reg: valor ausente é aceito em silêncio pelo reg import.
+    for (const name of k.absent ?? []) lines.push(`"${escapeRegString(name)}"=-`);
     lines.push('');
   }
   return lines.join('\r\n');
@@ -225,6 +240,7 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
         blockedDomains: effectiveBlockedDomains.slice(0, POLICY_DOMAIN_LIMIT),
         allowlistDomains: effectiveAllowlistDomains,
         lockIncognito: rules.lockIncognito,
+        familyDns: familyDnsFor(rules.enabledCategories),
       },
     };
   }
@@ -296,7 +312,7 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
   }
 
   /** Raízes consultadas (uma `reg query /s` por navegador) e as chaves que dependem de cada uma. */
-  private registryDrift(policy: Parameters<typeof buildManagedRegistry>[0]): string[] {
+  private registryDrift(policy: WindowsPolicyParams): string[] {
     const managed = buildManagedRegistry(policy);
     const drift: string[] = [];
     for (const root of [...WINDOWS_CHROMIUM_REGISTRY_KEYS, WINDOWS_FIREFOX_REGISTRY_KEY]) {
@@ -315,6 +331,7 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
           const actual = parsed.get(k.key) ?? new Map<string, RegValue>();
           if (k.exact && actual.size !== k.values.size) return false;
           for (const [name, v] of k.values) if (!sameValue(actual.get(name), v)) return false;
+          for (const name of k.absent ?? []) if (actual.has(name)) return false;
           return true;
         });
       if (!ok) drift.push(`registry:${root}`);
@@ -364,7 +381,7 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
     for (const rootKey of WINDOWS_CHROMIUM_REGISTRY_KEYS) {
       await ignore(['delete', `${rootKey}\\URLBlocklist`, '/f']);
       await ignore(['delete', `${rootKey}\\URLAllowlist`, '/f']);
-      for (const value of ['DnsOverHttpsMode', 'IncognitoModeAvailability', 'InPrivateModeAvailability']) {
+      for (const value of ['DnsOverHttpsMode', 'DnsOverHttpsTemplates', 'IncognitoModeAvailability', 'InPrivateModeAvailability']) {
         await ignore(['delete', rootKey, '/v', value, '/f']);
       }
     }

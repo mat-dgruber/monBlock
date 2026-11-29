@@ -17,6 +17,7 @@ import { sanitizeAndNormalizeUrl } from '../domain/rule-engine.js';
 import type { ProtectionRuleset } from '../storage/state-store.js';
 import {
   buildBrowserPolicies,
+  familyDnsFor,
   type BrowserPolicyParams,
 } from './browser-policy-enforcer.js';
 import {
@@ -99,6 +100,7 @@ export function generateChromiumAndSafariPlist(params: BrowserPolicyParams): str
     .map((d) => `      <string>${escapeXml(d)}</string>`)
     .join('\n');
   const incognitoVal = chromiumPolicy.IncognitoModeAvailability as number;
+  const dohTemplate = chromiumPolicy.DnsOverHttpsTemplates as string | undefined;
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -114,7 +116,8 @@ export function generateChromiumAndSafariPlist(params: BrowserPolicyParams): str
     allowItems,
     '    </array>',
     '    <key>DnsOverHttpsMode</key>',
-    '    <string>off</string>',
+    `    <string>${escapeXml(chromiumPolicy.DnsOverHttpsMode as string)}</string>`,
+    ...(dohTemplate ? ['    <key>DnsOverHttpsTemplates</key>', `    <string>${escapeXml(dohTemplate)}</string>`] : []),
     '    <key>IncognitoModeAvailability</key>',
     `    <integer>${incognitoVal}</integer>`,
     '  </dict>',
@@ -456,6 +459,7 @@ export class MacOSPlatformEnforcer implements PlatformEnforcer {
       blockedDomains: effectiveBlockedDomains.slice(0, POLICY_DOMAIN_LIMIT),
       allowlistDomains: effectiveAllowlistDomains,
       lockIncognito: rules.lockIncognito,
+      familyDns: familyDnsFor(rules.enabledCategories),
     };
     return {
       blockedDomains: effectiveBlockedDomains,

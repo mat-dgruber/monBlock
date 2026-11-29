@@ -15,7 +15,7 @@ import { PREDEFINED_CATEGORIES } from '../domain/categories.js';
 import { evaluateUrlAndTitle } from '../domain/rule-engine.js';
 import { MacOSBrowserWatcher } from '../enforcers/macos-watcher.js';
 import { ForegroundHelper } from '../enforcers/windows-foreground-helper.js';
-import { WindowsBrowserTabAdapter, WindowsBrowserWatcher } from '../enforcers/windows-watcher.js';
+import { WindowsBrowserTabAdapter, WindowsBrowserWatcher, readWindowsDefaultBrowser } from '../enforcers/windows-watcher.js';
 import { createDefaultPersistentState } from '../storage/state-store.js';
 import { DaemonClient } from './daemon-client.js';
 import { migrateLegacyVaults, readUserVaultKey } from './legacy-migration.js';
@@ -731,7 +731,11 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
     const stopWatcher = startBrowserWatcherLoop({
       watcher: new WindowsBrowserWatcher({
-        adapter: new WindowsBrowserTabAdapter({ helper, openExternal: (url) => shell.openExternal(url) }),
+        adapter: new WindowsBrowserTabAdapter({
+          helper,
+          openExternal: (url) => shell.openExternal(url),
+          defaultBrowser: () => readWindowsDefaultBrowser(),
+        }),
         getRules: () => watcherRules,
       }),
       fetchState: fetchWatcherState,
