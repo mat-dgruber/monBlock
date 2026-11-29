@@ -70,6 +70,9 @@ const api = Object.freeze({
   daemonStatus() {
     return ipcRenderer.invoke('monblock:daemon-status');
   },
+  appVersion() {
+    return ipcRenderer.invoke('monblock:app-version');
+  },
   reinstallService() {
     return ipcRenderer.invoke('monblock:reinstall-service');
   },

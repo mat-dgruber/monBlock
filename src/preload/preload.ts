@@ -45,7 +45,8 @@ export interface MonBlockPreloadApi {
     challengeCode?: string;
   }) => Promise<unknown>;
   checkUpdates: () => Promise<unknown>;
-  downloadUpdate: (payload: { pkgUrl: string; expectedSha256?: string }) => Promise<unknown>;
+  downloadUpdate: (payload: { installerUrl: string; expectedSha256?: string }) => Promise<unknown>;
+  appVersion: () => Promise<string>;
 }
 
 export interface ContextBridgeLike {
@@ -139,6 +140,9 @@ export function createMonBlockPreloadApi(ipcInvoker: IpcInvokeFn): MonBlockPrelo
     },
     downloadUpdate(payload) {
       return ipcInvoker('monblock:download-update', payload);
+    },
+    appVersion() {
+      return ipcInvoker('monblock:app-version') as Promise<string>;
     },
   };
 

@@ -31,7 +31,9 @@ if (Get-Service monblockd -ErrorAction SilentlyContinue) {
 
 # 2. Binarios e helpers. %ProgramFiles% herda ACL de admin: o usuario comum nao altera os .ps1 (W21 depende disso).
 New-Item -ItemType Directory -Force $installDir | Out-Null
-Copy-Item (Join-Path $SourceDir '*') $installDir -Recurse -Force
+if ($SourceDir.TrimEnd('\') -ne $installDir.TrimEnd('\')) {
+  Copy-Item (Join-Path $SourceDir '*') $installDir -Recurse -Force # pelo instalador Inno os arquivos ja estao no lugar
+}
 
 # 3. DATA_DIR so de SYSTEM e Administradores, sem heranca (o daemon confere de novo no boot, W20).
 New-Item -ItemType Directory -Force $dataDir, (Join-Path $dataDir 'db'), (Join-Path $dataDir 'run'), (Join-Path $dataDir 'logs') | Out-Null
@@ -58,3 +60,19 @@ $deadline = (Get-Date).AddSeconds(20)
 while ((Get-Date) -lt $deadline -and -not ([IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\monblockd')) { Start-Sleep -Milliseconds 500 }
 $pipe = [IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\monblockd'
 Write-Host "monblockd instalado: servico Running, pipe $(if ($pipe) { 'aberto' } else { 'AUSENTE' })."
+
+# 6. Vigilia do app (W19): a Camada 3 roda no app, entao ele precisa estar aberto. A tarefa abre o app
+#    no logon de qualquer usuario e o relanca a cada 5 min se tiver sido fechado (instancia unica: um
+#    app ja aberto ignora o --hidden). Disparada agora, tambem reabre o app depois de um upgrade.
+$appExe = Join-Path $installDir 'app\monBlock.exe'
+if (Test-Path $appExe) {
+  $users = ([Security.Principal.SecurityIdentifier]'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value
+  $action = New-ScheduledTaskAction -Execute $appExe -Argument '--hidden'
+  $atLogon = New-ScheduledTaskTrigger -AtLogOn
+  $every5 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+  $principal = New-ScheduledTaskPrincipal -GroupId $users -RunLevel Limited
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Hidden
+  Register-ScheduledTask -TaskPath '\monBlock\' -TaskName 'App' -Action $action -Trigger $atLogon, $every5 -Principal $principal -Settings $settings -Force | Out-Null
+  Start-ScheduledTask -TaskPath '\monBlock\' -TaskName 'App'
+  Write-Host 'tarefa de vigilia do app registrada e disparada.'
+}
