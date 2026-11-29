@@ -296,13 +296,15 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
 
   // Criado depois do daemon; o watchdog só lê o status da DACL (W4) e se o pipe está aberto (B2).
   let ipc: IpcServer | undefined;
+  // Só depois de uma tentativa falha: o 1º tick roda antes do listen e não pode acusar drift falso.
+  let listenFailed = false;
   const daemon = new MonBlockDaemon({
     store,
     enforcer,
     clock: new TrustedClock(),
     onUninstalled: options.onUninstalled,
     signRulesSnapshot: identity ? (rules) => signSnapshot(rules, identity.privateKey, Date.now()) : undefined,
-    extraDrift: () => [...(ipc?.aclStatus() === 'failed' ? ['ipc:dacl'] : []), ...(ipc ? [] : ['ipc:listen'])],
+    extraDrift: () => [...(ipc?.aclStatus() === 'failed' ? ['ipc:dacl'] : []), ...(listenFailed ? ['ipc:listen'] : [])],
     // Sem root o `profiles` não vê perfis de sistema e acusaria "ausente" por engano.
     checkBrowserProfile: shouldCheckBrowserProfile(process.platform, isRoot) ? () => checkBrowserProfileInstalled() : undefined,
   });
@@ -343,9 +345,11 @@ export async function startDaemon(options: StartDaemonOptions): Promise<RunningD
   const tryListen = async (delayMs: number): Promise<void> => {
     try {
       ipc = await openIpc();
+      listenFailed = false;
       if (isRoot && process.platform !== 'win32') fs.chownSync(layout.socketPath, 0, gid ?? 0);
       if (delayMs > 5_000) console.error('[monblockd] pipe do IPC aberto depois de nova tentativa.');
     } catch (err) {
+      listenFailed = true;
       console.error(JSON.stringify({ level: 'error', event: 'ipc.listen_failed', socket: layout.socketPath, err: (err as Error).message, retryInMs: delayMs }));
       if (!closing) listenRetry = setTimeout(() => void tryListen(Math.min(delayMs * 2, 60_000)), delayMs);
     }
