@@ -224,6 +224,7 @@ export class WindowsBrowserWatcher {
     if (!tab || !SUPPORTED_WINDOWS_BROWSERS.includes(tab.browser as SupportedWindowsBrowser)) {
       return { blocked: false };
     }
+    if (OWN_BLOCK_PAGE_TITLE.test(cleanBrowserTitle(tab.title))) this.noteBlockPageShown();
 
     // W7: sem URL (o helper só dá o título), avalia pelo título limpo. Um título que começa por um domínio
     // ("bet365.com - Apostas") é avaliado como domínio.
@@ -321,8 +322,20 @@ export class WindowsBrowserWatcher {
   }
 
   /**
+   * A página de bloqueio chegou à frente: os redirecionamentos funcionaram, então não há enxurrada de abas a
+   * conter. Zera a contagem do limite (fica só o último horário, para o cooldown). Sem isso, quem fecha a
+   * página 3 vezes ficava até 1 minuto na aba bloqueada (teste real no Dia, 2026-11-29).
+   */
+  private noteBlockPageShown(): void {
+    for (const [key, times] of this.redirectHistory) {
+      if (times.length > 1) this.redirectHistory.set(key, times.slice(-1));
+    }
+  }
+
+  /**
    * Anti-loop: o navegador pode manter o título por um tempo depois do redirecionamento (cooldown), e uma
-   * aba nova que não vem para a frente deixaria o título bloqueado em primeiro plano (limite por janela).
+   * aba nova que não vem para a frente deixaria o título bloqueado em primeiro plano (limite por janela,
+   * zerado quando a página de bloqueio aparece).
    */
   private async redirectOnce(key: string, browser: string, url: string, nowMs: number): Promise<void> {
     const recent = (this.redirectHistory.get(key) ?? []).filter((t) => nowMs - t < this.redirectWindowMs);

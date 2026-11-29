@@ -325,6 +325,24 @@ describe('Cooldown de 3 s e limite de 3 redirecionamentos por minuto (plano 2026
     expect(adapter.redirects).toHaveLength(3);
   });
 
+  it('página de bloqueio vista e fechada pela pessoa não conta no limite: volta toda vez (teste real no Dia)', async () => {
+    // Arrange
+    const adapter = new Fake();
+    const watcher = new WindowsBrowserWatcher({ adapter, getRules: () => adult });
+    const blockPage: ActiveTabSnapshot = { browser: 'dia', url: '', title: 'Página pausada — monBlock - Dia' };
+
+    // Act: 5 ciclos "aba ruim → página de bloqueio na frente → pessoa fecha" em 20 s.
+    for (let i = 0; i < 5; i++) {
+      adapter.tab = pornTab;
+      await watcher.inspectOnce(i * 4000);
+      adapter.tab = blockPage;
+      await watcher.inspectOnce(i * 4000 + 500);
+    }
+
+    // Assert
+    expect(adapter.redirects).toHaveLength(5);
+  });
+
   it('o limite é por janela deslizante: depois de 1 minuto do primeiro, volta a redirecionar', async () => {
     // Arrange
     const adapter = new Fake();

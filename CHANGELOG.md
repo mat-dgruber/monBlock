@@ -10,7 +10,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - Categoria Adulto: palavras-chave explícitas em inglês (`porn`, `pornstar`, `blowjob`, `cumshot`, `creampie`, `milf` e plurais), validadas por um corpus de títulos com 0 falso positivo.
 
 ### Alterado
-- Camada 3 no Windows: a página de bloqueio volta 3 s depois de fechada (antes 10 s), com no máximo 3 redirecionamentos por minuto por regra, para não abrir uma enxurrada de abas quando a aba nova não vem para a frente.
+- Camada 3 no Windows: a página de bloqueio volta 3 s depois de fechada (antes 10 s), com no máximo 3 redirecionamentos por minuto por regra, para não abrir uma enxurrada de abas quando a aba nova não vem para a frente. A contagem zera quando a página de bloqueio aparece: fechá-la várias vezes não libera a aba bloqueada.
 
 ### Corrigido
 - Camada 3, títulos sem domínio: o título cru entrava de novo na avaliação e anulava a neutralização de contextos benignos ("seg a sex", "food porn"). A última palavra antes de reticências ("Pornography add…") não casa mais como palavra inteira.
