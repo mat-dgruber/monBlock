@@ -61,6 +61,28 @@
 
 **Inconclusivo.** O conjunto de processos do Chrome mudou entre as amostras (ainda carregando, depois encerrando), e a CPU deu valores incoerentes. Refazer com o navegador estabilizado e janelas mais longas antes de implementar o caminho A.
 
+### Passo 0 do A1 (2026-11-29): custo marginal da leitura e origem da URL
+
+- **Medição válida no Dia** (aberto havia ~1h40; 33 processos estáveis; CPU somada só dos processos vivos no início e no fim de cada fase):
+
+  | Fase | CPU (% de 1 núcleo) | Memória |
+  |---|---|---|
+  | 60 s sem leitura | 6,24% | 5.142 MB |
+  | 60 s lendo a URL do `Document` a cada 1,5 s | **3,40%** | 5.130 MB |
+  | 60 s sem leitura | 1,84% | 5.133 MB |
+
+  - 40/40 leituras com URL; p50 18 ms, p95 26 ms.
+  - O custo marginal fica dentro da variação natural do navegador. **GO** (critério: ≤ +5% de um núcleo e ≤ +15% de memória).
+  - O custo único de **ligar** a acessibilidade não foi isolado: o Dia já tinha recebido um cliente UIA nos testes anteriores. Os números acima são o estado de regime depois do A1.
+- **Medições descartadas:**
+  - perfis descartáveis de Chrome/Edge/Brave (processos que encerram ou trocam no meio da amostra);
+  - a 1ª rodada no Dia (bug do script: `Cpu - $c0` chamava a função com "-" como argumento).
+- **Origem da URL:**
+  - Chrome: o `Document` traz `https://example.org` (com esquema).
+  - Edge: a primeira janela do processo era um diálogo de sincronização (`edge://…`); a barra trazia `https://example.org`.
+  - Brave: 0 `Document` na 1ª consulta (é ela que liga a acessibilidade); a barra trazia `example.org`, sem esquema.
+  - **Regra do helper:** `Document` primeiro (só `http(s)://`); senão, a barra, **apenas se ela não tiver o foco**, porque o texto pode ser o que a pessoa digita. Sem esquema, vale `https://`.
+
 ### S4 (eventos de janela)
 
 Não executado: só é necessário no caminho A, decidido no portão abaixo.

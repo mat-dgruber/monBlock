@@ -51,8 +51,13 @@ export type SupportedWindowsBrowser = (typeof SUPPORTED_WINDOWS_BROWSERS)[number
 
 /** Fonte do processo e do título em primeiro plano (o `ForegroundHelper` do W8). */
 export interface ForegroundSource {
-  probe(): Promise<{ proc: string; title: string } | null>;
+  probe(): Promise<{ proc: string; title: string; hwnd?: string; url?: string } | null>;
+  /** Página de bloqueio na mesma aba (A1); ausente = só aba nova. */
+  navigate?(hwnd: string, url: string): Promise<{ ok: boolean; why?: string }>;
 }
+
+/** Navegadores em que a barra aceita `SetValue` por UIA (S2): a página de bloqueio vai na mesma aba. */
+export const SAME_TAB_BROWSERS: ReadonlySet<string> = new Set(['chrome', 'msedge', 'brave']);
 
 export interface WindowsTabAdapterOptions {
   helper: ForegroundSource;
@@ -61,6 +66,8 @@ export interface WindowsTabAdapterOptions {
   /** Navegador padrão (nome do processo sem `.exe`, ex.: `dia`); `null` = desconhecido. */
   defaultBrowser?: () => string | null;
   now?: () => number;
+  /** Interruptor do A1: página de bloqueio na mesma aba quando possível. Padrão ligado; false = só aba nova. */
+  sameTab?: boolean;
 }
 
 /** Executa `reg.exe` com os argumentos e devolve a saída (lança em erro). */
@@ -123,12 +130,16 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
   private readonly defaultBrowser?: () => string | null;
   private readonly now: () => number;
   private cachedDefault: { value: string | null; atMs: number } | null = null;
+  private readonly sameTab: boolean;
+  /** Janela do último probe: o `navigate` só age nela (o helper confere de novo). */
+  private lastHwnd: string | null = null;
 
   constructor(options: WindowsTabAdapterOptions) {
     this.helper = options.helper;
     this.openExternal = options.openExternal;
     this.defaultBrowser = options.defaultBrowser;
     this.now = options.now ?? Date.now;
+    this.sameTab = options.sameTab ?? true;
   }
 
   /** Compara com o navegador padrão, relido a cada 60 s (a pessoa pode trocar o padrão). */
@@ -145,16 +156,24 @@ export class WindowsBrowserTabAdapter implements BrowserTabAdapter {
   async getActiveTab(): Promise<ActiveTabSnapshot | null> {
     const probe = await this.helper.probe();
     if (!probe) return null;
+    this.lastHwnd = probe.hwnd ?? null;
     const proc = probe.proc.toLowerCase().replace(/.exe$/, '');
     if (!SUPPORTED_WINDOWS_BROWSERS.includes(proc as SupportedWindowsBrowser)) return null;
-    // Sem UI Automation (W11b) não há URL: a avaliação é pelo título.
-    return { browser: proc, url: '', title: probe.title };
+    // URL lida por UI Automation (A1) quando há; sem ela, a avaliação é pelo título.
+    return { browser: proc, url: probe.url ?? '', title: probe.title };
   }
 
   async redirectActiveTab(browser: string, targetUrl: string): Promise<boolean> {
     if (!SUPPORTED_WINDOWS_BROWSERS.includes(browser as SupportedWindowsBrowser)) return false;
     if (!targetUrl.startsWith(BLOCKED_PAGE_PREFIX)) {
       throw new Error('URL de redirecionamento inválida: permitido apenas 127.0.0.1:49152/blocked.');
+    }
+    // A1: mesma aba onde a barra aceita SetValue. Qualquer recusa (trava, foco, digitação, UIPI) cai na aba nova.
+    const key = browser.toLowerCase().replace(/\.exe$/, '');
+    if (this.sameTab && this.helper.navigate && this.lastHwnd && SAME_TAB_BROWSERS.has(key)) {
+      const res = await this.helper.navigate(this.lastHwnd, targetUrl);
+      if (res.ok) return true;
+      console.error(`[monBlock] Mesma aba recusada (${key}): ${res.why ?? 'sem motivo'}; abrindo aba nova.`);
     }
     if (!this.openExternal) return false;
     try {
