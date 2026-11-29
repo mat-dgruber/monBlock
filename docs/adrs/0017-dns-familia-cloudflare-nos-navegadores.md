@@ -103,7 +103,8 @@ O onboarding descreve a categoria Adulto como "Lista de sites + palavras-chave +
 - **Disponibilidade:** a navegação depende da Cloudflare Family. O modo de falha é fechado (nada vaza). A contingência está na seção 2.3.
 - **UX:** o bloqueio aparece como o erro genérico do navegador ("Não é possível acessar esse site", `ERR_ADDRESS_INVALID`), não como a página do monBlock.
 - **Mudança de política:** o Dia aplica uma política nova só depois de reiniciar o navegador.
+- **Validado em máquina (Windows 11):** Dia, Chrome, Edge, Brave e Firefox. Ver o complemento do relatório do S1.
+- **Efeito colateral bem-vindo:** a Cloudflare Family força o SafeSearch do Google (`www.google.com` → `forcesafesearch.google.com`).
 - **Não validado em máquina:**
-  - Brave e Firefox (não instalados na máquina do spike);
   - macOS e Linux (só testes unitários);
   - captive portal real e VPN com split-DNS.
