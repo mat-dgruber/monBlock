@@ -7,9 +7,11 @@
  * Nunca há fallback para o daemon em processo (seria bypass: parar o daemon → userland).
  */
 
+import type { KeyObject } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { buildProblem, type DaemonCommand, type DaemonResponse } from '../daemon/monblockd.js';
+import { clientFinish, createClientHello, type ChannelCipher, type ServerAck } from '../daemon/secure-channel.js';
 
 /** Comandos que carregam segredo do Ajudante ou o estado legado com credenciais (W21). */
 const SECRET_COMMANDS: ReadonlySet<string> = new Set([
@@ -20,7 +22,7 @@ const SECRET_COMMANDS: ReadonlySet<string> = new Set([
   'UNINSTALL_AUTHORIZED',
   'MIGRATE_LEGACY_STATE',
 ]);
-const SECRET_FIELDS = ['password', 'currentPartnerPassword', 'token', 'code', 'botToken'];
+const SECRET_FIELDS = ['password', 'currentPartnerPassword', 'partnerPassword', 'token', 'code', 'botToken'];
 
 export function carriesSecret(cmd: DaemonCommand): boolean {
   if (SECRET_COMMANDS.has(cmd.type)) return true;
@@ -40,6 +42,13 @@ export interface DaemonClientOptions {
    * antes do primeiro comando com segredo. `false`/erro → o segredo não sai (503).
    */
   verifyServer?: () => Promise<boolean>;
+  /**
+   * B2 (ADR-0019): exige o canal autenticado e cifrado. Só fica `online` depois de o daemon provar a
+   * identidade com a chave de `daemonPublicKey()` (relida a cada conexão). Sem prova: `offline`, nada sai.
+   */
+  requireChannel?: boolean;
+  daemonPublicKey?: () => KeyObject | null;
+  handshakeTimeoutMs?: number;
 }
 
 interface Pending {
@@ -63,6 +72,11 @@ export class DaemonClient extends EventEmitter {
   private readonly verifyServer?: () => Promise<boolean>;
   /** Resultado da verificação para a conexão atual; zera a cada reconexão. */
   private serverVerified: Promise<boolean> | null = null;
+  private readonly requireChannel: boolean;
+  private readonly daemonPublicKey?: () => KeyObject | null;
+  private readonly handshakeTimeoutMs: number;
+  /** Canal da conexão atual (B2); null = texto (sem `requireChannel`) ou ainda no handshake. */
+  private channel: ChannelCipher | null = null;
 
   constructor(options: DaemonClientOptions) {
     super();
@@ -71,6 +85,9 @@ export class DaemonClient extends EventEmitter {
     this.minBackoffMs = options.minBackoffMs ?? 250;
     this.maxBackoffMs = options.maxBackoffMs ?? 30_000;
     this.verifyServer = options.verifyServer;
+    this.requireChannel = options.requireChannel === true;
+    this.daemonPublicKey = options.daemonPublicKey;
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 2_000;
     this.connect();
   }
 
@@ -105,7 +122,8 @@ export class DaemonClient extends EventEmitter {
         reject(new Error('monblockd timeout'));
       }, this.timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      socket.write(`${JSON.stringify({ id, cmd })}\n`);
+      const line = JSON.stringify({ id, cmd });
+      socket.write(`${this.channel ? this.channel.seal(line) : line}\n`);
     });
   }
 
@@ -119,18 +137,54 @@ export class DaemonClient extends EventEmitter {
     if (this.closed) return;
     const socket = net.connect(this.socketPath);
     let buf = '';
+    let handshake: ReturnType<typeof createClientHello> | null = null;
+    let handshakeTimer: NodeJS.Timeout | null = null;
     socket.on('connect', () => {
       this.socket = socket;
       this.serverVerified = null;
-      this.attempt = 0;
-      this.setStatus('online');
+      this.channel = null;
+      if (!this.requireChannel) {
+        this.attempt = 0;
+        this.setStatus('online');
+        return;
+      }
+      // B2: nada vai ao daemon antes de ele provar a identidade (status segue `offline`).
+      handshake = createClientHello();
+      handshakeTimer = setTimeout(() => socket.destroy(), this.handshakeTimeoutMs);
+      socket.write(`${JSON.stringify(handshake.hello)}\n`);
     });
     socket.on('data', (chunk) => {
       buf += chunk.toString('utf8');
+      if (buf.length > 4 * 1024 * 1024) return socket.destroy(); // servidor falso que nunca manda '\n'
       let nl: number;
       while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl);
+        let line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
+        if (this.requireChannel && !this.channel) {
+          // Primeira linha: o ack assinado. Sem a pública do daemon ou com assinatura inválida: derruba.
+          const key = this.daemonPublicKey?.() ?? null;
+          let ack: ServerAck | null = null;
+          try {
+            ack = JSON.parse(line) as ServerAck;
+          } catch {
+            ack = null;
+          }
+          const channel = handshake && key && ack ? clientFinish(handshake.pending, ack, key) : null;
+          if (handshakeTimer) clearTimeout(handshakeTimer);
+          if (!channel) {
+            console.error('[monBlock] O processo do outro lado do canal não provou ser o monblockd; conexão recusada.');
+            return socket.destroy();
+          }
+          this.channel = channel;
+          this.attempt = 0;
+          this.setStatus('online');
+          continue;
+        }
+        try {
+          if (this.channel) line = this.channel.open(line);
+        } catch {
+          return socket.destroy(); // frame alterado: a conexão não é mais confiável
+        }
         try {
           const { id, response } = JSON.parse(line) as { id: number; response: DaemonResponse };
           const p = this.pending.get(id);
@@ -145,7 +199,11 @@ export class DaemonClient extends EventEmitter {
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      if (this.socket === socket) this.socket = null;
+      if (handshakeTimer) clearTimeout(handshakeTimer);
+      if (this.socket === socket) {
+        this.socket = null;
+        this.channel = null;
+      }
       for (const [id, p] of this.pending) {
         clearTimeout(p.timer);
         p.reject(new Error('monblockd offline'));

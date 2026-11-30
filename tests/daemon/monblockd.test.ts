@@ -242,6 +242,7 @@ describe('MonBlockDaemon & MacOSPlatformEnforcer (MOD-03)', () => {
     const firstUse = await daemon.handleCommand({
       type: 'VERIFY_RECOVERY_CODE',
       code: firstCode,
+      target: 'instagram.com',
     });
 
     // Assert 1
@@ -255,6 +256,7 @@ describe('MonBlockDaemon & MacOSPlatformEnforcer (MOD-03)', () => {
     const secondUse = await daemon.handleCommand({
       type: 'VERIFY_RECOVERY_CODE',
       code: firstCode,
+      target: 'instagram.com',
     });
 
     // Assert 2
@@ -903,7 +905,7 @@ describe('MonBlockDaemon — watchdog (tick) e detecção de inatividade (spec �
   let store: TripleStateStore;
   let alerts: string[];
   let onPing: () => void;
-  const t = { wall: 1_700_000_000_000, mono: 0 };
+  const t = { wall: 1_700_000_000_000, mono: 0, boot: 0 };
   const M = 60_000;
 
   const telegram = () =>
@@ -925,12 +927,13 @@ describe('MonBlockDaemon — watchdog (tick) e detecção de inatividade (spec �
       commandExecutor: async () => undefined,
     });
     const clock = new TrustedClock({ wallNow: () => t.wall, monoNowMs: () => t.mono });
-    return new MonBlockDaemon({ store, enforcer, clock, telegramClient: telegram() });
+    return new MonBlockDaemon({ store, enforcer, clock, telegramClient: telegram(), osBootTimeMs: () => t.boot });
   }
 
   beforeEach(() => {
     t.wall = 1_700_000_000_000;
     t.mono = 0;
+    t.boot = t.wall - 60 * M; // SO ligado antes do 1º heartbeat
     alerts = [];
     onPing = () => undefined;
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'monblock-tick-'));
@@ -1052,11 +1055,49 @@ describe('MonBlockDaemon — watchdog (tick) e detecção de inatividade (spec �
 
     t.mono = 0;
     t.wall += 3 * 60 * M;
+    t.boot = t.wall - 5 * M; // o SO reiniciou dentro da lacuna
     const restarted = build();
     onPing = () => (restarted as any).clock.ingestServerDate(new Date(t.wall).toUTCString());
     await restarted.tick();
 
     expect(alerts.some((a) => /inativo/i.test(a))).toBe(false);
+  });
+
+  it('fase 4.3: avisa a lacuna com desligamento limpo quando o SO NÃO reiniciou (serviço parado)', async () => {
+    // Arrange
+    const d = await paired();
+    await d.tick();
+    await d.shutdown(); // `sc stop` também manda SIGTERM
+
+    // Act
+    t.mono = 0;
+    t.wall += 3 * 60 * M; // t.boot segue antes do último heartbeat
+    const restarted = build();
+    onPing = () => (restarted as any).clock.ingestServerDate(new Date(t.wall).toUTCString());
+    await restarted.tick();
+
+    // Assert
+    expect(alerts.some((a) => /inativo.*computador ligado/i.test(a))).toBe(true);
+  });
+
+  it('fase 4.3: avisa o cooldown de emergência no início e de novo só a cada 24 h', async () => {
+    // Arrange
+    const d = await paired();
+    await d.tick();
+    alerts = [];
+
+    // Act
+    await d.handleCommand({ type: 'TRIGGER_EMERGENCY_COOLDOWN' });
+    await d.tick();
+    t.mono += 60 * M;
+    await d.tick();
+    const afterFirstHour = alerts.filter((a) => /72 h/.test(a)).length;
+    t.mono += 24 * 60 * M;
+    await d.tick();
+
+    // Assert
+    expect(afterFirstHour).toBe(1);
+    expect(alerts.filter((a) => /72 h/.test(a))).toHaveLength(2);
   });
 });
 

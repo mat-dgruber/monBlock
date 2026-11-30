@@ -35,16 +35,40 @@ if ($SourceDir.TrimEnd('\') -ne $installDir.TrimEnd('\')) {
   Copy-Item (Join-Path $SourceDir '*') $installDir -Recurse -Force # pelo instalador Inno os arquivos ja estao no lugar
 }
 
-# 3. DATA_DIR so de SYSTEM e Administradores, sem heranca (o daemon confere de novo no boot, W20).
+# 3a. Fase 4.2: DATA_DIR que ja existe com dono que nao e SYSTEM, Administradores nem um administrador
+#     (pasta pre-criada por usuario comum, que poderia reescrever a DACL depois) vai para quarentena.
+#     Junctions e hardlinks plantados dentro dela ficam la; o daemon novo comeca numa pasta limpa.
+$icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+if (Test-Path -LiteralPath $dataDir) {
+  $owner = ([IO.DirectoryInfo]::new($dataDir)).GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value
+  $admins = @('S-1-5-18', 'S-1-5-32-544') + @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | ForEach-Object { $_.SID.Value })
+  if ($admins -notcontains $owner) {
+    $quarantine = "$dataDir.quarentena-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    Write-Warning "DATA_DIR com dono inesperado ($owner): movido para $quarantine."
+    Move-Item -LiteralPath $dataDir -Destination $quarantine # falha (handle aberto) aborta a instalacao: fail-closed
+    & $icacls $quarantine /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' /T /C /Q | Out-Null
+  }
+}
+
+# 3b. DATA_DIR so de SYSTEM e Administradores, dono BA, sem heranca (o daemon confere de novo no boot, W20).
 New-Item -ItemType Directory -Force $dataDir, (Join-Path $dataDir 'db'), (Join-Path $dataDir 'run'), (Join-Path $dataDir 'logs') | Out-Null
-icacls $dataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+& $icacls $dataDir /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner do DATA_DIR falhou' }
+& $icacls $dataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'icacls do DATA_DIR falhou' }
 
-# 4. Backup do hosts original (uma vez), com hash, para a desinstalacao conferir.
+# 4. Backup do hosts original (uma vez), com hash. Fase 5.5: nunca com o bloco do monBlock (DATA_DIR
+#    recriado com o bloco ainda no hosts); a desinstalacao tira so o bloco e usa o backup como ultimo recurso.
 $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $backup = Join-Path $dataDir 'hosts.install.bak'
 if (-not (Test-Path $backup)) {
-  Copy-Item $hosts $backup
+  $hostsText = [IO.File]::ReadAllText($hosts)
+  if ($hostsText.Contains('# >>> MONBLOCK START >>>')) {
+    $clean = [regex]::Replace($hostsText, '(?s)# >>> MONBLOCK START >>>.*?# <<< MONBLOCK END <<<\r?\n?', '').TrimEnd()
+    [IO.File]::WriteAllText($backup, $(if ($clean) { "$clean`r`n" } else { '' }))
+  } else {
+    Copy-Item $hosts $backup
+  }
   (Get-FileHash $backup -Algorithm SHA256).Hash | Set-Content -Encoding ascii "$backup.sha256"
 }
 

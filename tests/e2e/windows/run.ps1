@@ -65,11 +65,26 @@ $installDir = Join-Path $env:ProgramFiles 'monBlock'
 $dataDir = Join-Path $env:ProgramData 'monBlock'
 
 try {
+  # 0. Fase 4.2: DATA_DIR pre-criado por usuario comum (dono e ACE dele). A instalacao poe em quarentena.
+  $userSid = (New-Object Security.Principal.NTAccount("$env:COMPUTERNAME\mbe2e")).Translate([Security.Principal.SecurityIdentifier]).Value
+  New-Item -ItemType Directory -Force (Join-Path $dataDir 'db') | Out-Null
+  Set-Content (Join-Path $dataDir 'db\plantado.txt') 'x'
+  icacls $dataDir /grant "*${userSid}:(OI)(CI)(F)" /T /Q | Out-Null
+  icacls $dataDir /setowner "*$userSid" /T /C /Q | Out-Null
+
   # 1. Instalacao silenciosa.
   $p = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$work\setup.log" -Wait -PassThru
   Check 'setup.exitcode' ($p.ExitCode -eq 0) $p.ExitCode
   $svc = Get-CimInstance Win32_Service -Filter "Name='monblockd'"
   Check 'servico.running' ($svc.State -eq 'Running') $svc.State
+  $quarantine = Get-ChildItem $env:ProgramData -Directory -Filter 'monBlock.quarentena-*' | Select-Object -First 1
+  Check 'datadir.quarentena' ($null -ne $quarantine -and (Test-Path (Join-Path $quarantine.FullName 'db\plantado.txt'))) $quarantine
+  $acl = ([IO.DirectoryInfo]::new($dataDir)).GetAccessControl()
+  $sid = [Security.Principal.SecurityIdentifier]
+  $aceSids = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object { $_.IdentityReference.Value })
+  Check 'datadir.dono_admin' ($acl.GetOwner($sid).Value -eq 'S-1-5-32-544') $acl.GetOwner($sid).Value
+  Check 'datadir.sem_ace_do_usuario' (-not ($aceSids | Where-Object { $_ -notin 'S-1-5-18', 'S-1-5-32-544' })) ($aceSids -join ',')
+  Check 'datadir.sem_plantado' (-not (Test-Path (Join-Path $dataDir 'db\plantado.txt')))
   Check 'servico.localsystem' ($svc.StartName -eq 'LocalSystem') $svc.StartName
   Check 'servico.auto' ($svc.StartMode -eq 'Auto') $svc.StartMode
   Check 'pipe' ($null -ne (WaitFor { PipeUp } 20))
@@ -134,6 +149,15 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
   $w21 = W21AsUser "$work\w21-real.json"
   Check 'w21.servico_real' ($w21 -match '"verified":\s*true') $w21
 
+  # 4b. B2 (ADR-0019): o daemon gravou a publica em {app} e um cliente que exige o canal cifrado conversa com ele.
+  $pub = Join-Path $installDir 'daemon.pub'
+  Check 'canal.publica_instalada' (Test-Path $pub)
+  $distUrl = 'file:///' + ((Join-Path $repo 'dist') -replace '\\', '/')
+  $channelCheck = Join-Path $repo 'tests\e2e\windows\channel-check.mjs'
+  function ChannelCheck([int]$secs) { (& $node $channelCheck $distUrl $pub $secs 2>$null | Select-Object -Last 1) }
+  $ch = ChannelCheck 15
+  Check 'canal.servico_real' ($ch -match '"online":true' -and $ch -match '"status":200') $ch
+
   # 5. taskkill no daemon: volta em <= 15 s (WinSW + acoes de falha do SCM).
   $old = DaemonPid
   taskkill /f /pid $old | Out-Null
@@ -148,9 +172,18 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
   $null = WaitFor { PipeUp } 15
   $w21imp = W21AsUser "$work\w21-imp.json"
   Check 'w21.impostor_recusado' ($w21imp -match '"verified":\s*false') $w21imp
-  Get-Process -Id $impProc.Id -ErrorAction SilentlyContinue | Stop-Process -Force
-  $null = WaitFor { -not (PipeUp) } 10
+  # B2: o canal recusa o impostor (nada sai do cliente).
+  $chImp = ChannelCheck 5
+  Check 'canal.impostor_recusado' ($chImp -match '"online":false') $chImp
+
+  # B2: pipe sequestrado. O servico sobe com o impostor segurando o pipe: nao pode morrer (segue
+  # aplicando o hosts) e, quando o impostor sai, abre o pipe sozinho numa nova tentativa.
   Start-Service monblockd
+  Start-Sleep -Seconds 12
+  Check 'canal.sequestro_servico_vivo' ((Get-Service monblockd).Status -eq 'Running' -and (Get-Content $hostsPath -Raw) -match 'MONBLOCK START') (Get-Service monblockd).Status
+  Get-Process -Id $impProc.Id -ErrorAction SilentlyContinue | Stop-Process -Force
+  $chBack = ChannelCheck 90
+  Check 'canal.sequestro_recupera' ($chBack -match '"online":true') $chBack
   Check 'servico.religado' ($null -ne (WaitFor { PipeUp } 20))
 
   # 7. Desinstalacao autorizada (W12): o mesmo agendamento que o daemon faz apos o UNINSTALL_AUTHORIZED
@@ -161,6 +194,8 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
   Check 'limpo.servico_e_pastas' ($null -ne $gone) "$gone s"
   $null = WaitFor { -not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'Uninstall') } 30
   Check 'limpo.tarefa' (-not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'monBlock'))
+  # Fase 5.4: o script rodou da copia em %ProgramData%\monBlock-uninstall, apagada no fim.
+  Check 'limpo.pasta_desinstalador' (-not (Test-Path (Join-Path $env:ProgramData 'monBlock-uninstall')))
   Check 'limpo.hosts_hash' ((Get-FileHash $hostsPath -Algorithm SHA256).Hash -eq $hostsHashBefore)
   $policiesAfter = @(PolicySnapshot)
   # So valores (REG_); subchaves vazias que ficam nao contam. Diferenca em qualquer sentido falha.
@@ -172,6 +207,7 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
 } catch {
   Check 'excecao' $false $_.Exception.Message
 } finally {
+  Get-ChildItem $env:ProgramData -Directory -Filter 'monBlock.quarentena-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
   net user mbe2e /delete | Out-Null
   $results | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $work 'e2e-results.json')
   Get-Content "$env:ProgramData\monBlock-uninstall.log" -ErrorAction SilentlyContinue | Write-Host

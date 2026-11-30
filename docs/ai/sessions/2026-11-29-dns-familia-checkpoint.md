@@ -1,5 +1,14 @@
 # Checkpoint: DNS família + palavras-chave (pausa em 2026-11-29 ~00:40)
 
+> **CONCLUÍDO em 2026-11-29.**
+> - PR #26 (`feat/dns-familia` → `dev`) e #27 (→ `main`) entraram, com fases A, B e C e a correção do limite por navegador padrão.
+> - Versão 0.11.0: #28 e #29.
+> - Pré-release `v0.11.0` publicada com o Setup `.exe` + `.sha256`.
+> - Teste real nos 5 navegadores: Dia, Chrome, Edge, Brave e Firefox.
+> - Próximo: plano `2026-11-29-camada3-mesma-aba-eventos.md`.
+>
+> O conteúdo abaixo é o histórico da pausa.
+
 - **Branch:** `feat/dns-familia` (worktree `.claude/worktrees/windows-impl`), criada de `dev` em `9ca095e`, depois do merge do PR #24.
 - **Plano:** `docs/ai/plans/2026-11-29-dns-familia-palavras-chave.md`, **v2 APROVADO** pelo usuário em 2026-11-29.
 - **Spike S1:** `docs/ai/reports/2026-11-29-spike-dns-familia.md`. GO `DnsOverHttpsMode=secure`. O `automatic` deixa o site carregar.

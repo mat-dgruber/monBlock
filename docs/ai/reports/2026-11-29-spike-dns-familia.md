@@ -49,7 +49,24 @@
 5. **UX:** o bloqueio aparece como erro genérico do navegador ("Não é possível acessar esse site"), não como a página do monBlock.
    - O título dessa aba é o domínio puro. A Camada 3 o avalia como domínio, que pode não estar na lista. Sem redirecionamento: aceito, o conteúdo não carrega.
    - Melhorar isso fica para o plano da mesma aba.
-6. **Não validado:** Brave e Firefox (não instalados), captive portal real, VPN com split-DNS. Ficam como limitações do ADR.
+6. **Não validado:** captive portal real, VPN com split-DNS. Ficam como limitações do ADR.
+
+## Complemento: Brave e Firefox (2026-11-29, build 0.11.0 instalada)
+
+Os dois foram instalados depois do spike. O teste usou uma janela real com perfil descartável e leu o título da janela. O Brave headless não carregou nem `localhost`, então foi descartado como método.
+
+| URL | Brave | Firefox |
+|---|---|---|
+| `porndos.com` (fora das listas) | página de erro (título = domínio) ✅ | "Servidor não encontrado" ✅ (DNS família) |
+| `pornhub.com` (na lista) | bloqueado (título = domínio) ✅ | "Página bloqueada" ✅ (`WebsiteFilter`) |
+| example.org / github.com | carregam ✅ | carregam ✅ |
+
+As políticas foram gravadas pelo daemon:
+
+- Brave: `DnsOverHttpsMode=secure` + template;
+- Firefox: `DNSOverHTTPS` com `Enabled=1`, `ProviderURL`, `Locked=1` e `Fallback=0`.
+
+**Extra:** pelo DNS família, `www.google.com` vira CNAME de `forcesafesearch.google.com`. O Google mostra "O SafeSearch foi definido para sempre filtrar pelo dispositivo ou rede", e resultados explícitos nem aparecem na busca.
 
 ## Limpeza
 

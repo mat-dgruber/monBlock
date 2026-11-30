@@ -8,6 +8,7 @@
  * - Independência da janela em relação ao bloqueio (`handleWindowCloseEvent` — `RN-LIFE-01`)
  */
 
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildProblem, type DaemonCommand, type DaemonResponse } from '../daemon/monblockd.js';
@@ -20,7 +21,8 @@ import { createDefaultPersistentState } from '../storage/state-store.js';
 import { DaemonClient } from './daemon-client.js';
 import { migrateLegacyVaults, readUserVaultKey } from './legacy-migration.js';
 import { AppNotificationManager } from './notifications.js';
-import { pipeServerVerifier } from './pipe-server-check.js';
+import { readDaemonPublicKey, verifySnapshot, type SignedSnapshot } from '../daemon/secure-channel.js';
+import type { ProtectionRuleset } from '../storage/state-store.js';
 import { applyWindowsAppIdentity, trayIconSpec } from './platform-shell.js';
 import { startBrowserWatcherLoop, type WatcherLoopState } from './watcher-loop.js';
 import { checkForAppUpdates, downloadAppUpdate } from './updater.js';
@@ -65,6 +67,8 @@ export interface TrayStatusSnapshot {
   partnerName?: string | null;
   temporaryUnlockRemainingFormatted?: string | null;
   cooldownRemainingFormatted?: string | null;
+  /** Fase 5.3: vigia de abas (Camada 3) parado ou travando; o hosts e as políticas seguem. */
+  layer3Off?: boolean;
 }
 
 /**
@@ -123,37 +127,36 @@ export function createSecureWindowOptions(
 
 /**
  * Valida se uma URL de navegação é permitida dentro da `BrowserWindow`.
- * Permite apenas `file://` da aplicação (`/renderer/index.html`, `/docs/design/blocked-page.html`
- * ou dentro de `allowedFileRoot`) ou o servidor loopback `http://127.0.0.1:49152`.
+ * Permite apenas `file://` dentro de `allowedFileRoot` (caminho absoluto da pasta do app) ou o servidor
+ * loopback `http://127.0.0.1:49152`.
+ *
+ * Fase 5.8: antes bastava terminar em `/renderer/index.html`, e qualquer `file:///<pasta da pessoa>/renderer/
+ * index.html` passava (com o preload). Agora o caminho é comparado por inteiro com a raiz, com as regras
+ * do SO (`C:\` e maiúsculas/minúsculas no Windows). Sem raiz, nenhum `file:` passa.
  */
-export function validateNavigationUrl(rawUrl: string, allowedFileRoot?: string): boolean {
+export function validateNavigationUrl(
+  rawUrl: string,
+  allowedFileRoot?: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
   try {
     if (rawUrl.includes('..') || decodeURIComponent(rawUrl).includes('..')) {
       return false;
     }
     const parsed = new URL(rawUrl);
     if (parsed.protocol === 'file:') {
+      if (!allowedFileRoot || parsed.host) return false; // file://servidor/compartilhamento: nunca
       const decodedPath = decodeURIComponent(parsed.pathname);
       if (decodedPath.includes('..')) {
         return false;
       }
-      const normalizedPath = path.posix.normalize(decodedPath);
-      if (
-        normalizedPath.endsWith('/renderer/index.html') ||
-        normalizedPath.endsWith('/docs/design/blocked-page.html')
-      ) {
-        return true;
-      }
-      if (allowedFileRoot) {
-        const normalizedRoot = path.posix.normalize(allowedFileRoot).replace(/\/+$/, '');
-        if (
-          normalizedPath === normalizedRoot ||
-          normalizedPath.startsWith(`${normalizedRoot}/`)
-        ) {
-          return true;
-        }
-      }
-      return false;
+      const p = platform === 'win32' ? path.win32 : path.posix;
+      // `/C:/x/y` → `C:\x\y` no Windows; no POSIX o caminho já é absoluto.
+      const filePath = platform === 'win32' ? decodedPath.replace(/^\/(?=[A-Za-z]:)/, '') : decodedPath;
+      if (!p.isAbsolute(filePath) || !p.isAbsolute(allowedFileRoot)) return false;
+      const fold = (s: string) => (platform === 'win32' ? s.toLowerCase() : s);
+      const rel = p.relative(fold(p.resolve(allowedFileRoot)), fold(p.resolve(filePath)));
+      return rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
     }
     if (
       parsed.protocol === 'http:' &&
@@ -166,6 +169,52 @@ export function validateNavigationUrl(rawUrl: string, allowedFileRoot?: string):
   } catch {
     return false;
   }
+}
+
+/**
+ * Fase 5.8: só a janela principal, num frame da própria pasta do app, fala com os canais `monblock:*`
+ * (um iframe ou outra webContents não chega ao daemon).
+ */
+export function isTrustedSender(
+  event: { sender: unknown; senderFrame?: { url: string } | null },
+  mainContents: unknown,
+  appRoot: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (!mainContents || event.sender !== mainContents) return false;
+  const url = event.senderFrame?.url;
+  return typeof url === 'string' && validateNavigationUrl(url, appRoot, platform);
+}
+
+export type ReinstallAction =
+  | { kind: 'open'; path: string }
+  | { kind: 'exec'; file: string; args: string[] }
+  | { kind: 'unsupported' };
+
+/**
+ * Fase 5.8: "reinstalar serviço" por plataforma. macOS abre o `.pkg` embutido; Windows roda o
+ * `install-service.ps1` de `{app}` elevado (UAC), já que o app fica em `{app}\app\`; Linux não tem
+ * instalador embutido.
+ */
+export function reinstallServiceAction(
+  platform: NodeJS.Platform,
+  execPath: string,
+  resourcesPath: string,
+  env: NodeJS.ProcessEnv = process.env
+): ReinstallAction {
+  if (platform === 'darwin') return { kind: 'open', path: path.posix.join(resourcesPath, 'monblockd.pkg') };
+  if (platform !== 'win32') return { kind: 'unsupported' };
+  const appDir = path.win32.resolve(path.win32.dirname(execPath), '..');
+  const systemRoot = env.SystemRoot && path.win32.isAbsolute(env.SystemRoot) ? env.SystemRoot : 'C:\\Windows';
+  const ps = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const q = (s: string) => `'${s.replace(/'/g, "''")}'`; // literal do PowerShell
+  const inner = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${path.win32.join(appDir, 'install-service.ps1')}"`, '-SourceDir', `"${appDir}"`];
+  return {
+    kind: 'exec',
+    file: ps,
+    // -PassThru + exit: o código do install-service.ps1 chega ao app (UAC recusado também sai ≠ 0).
+    args: ['-NoProfile', '-NonInteractive', '-Command', `$p = Start-Process -FilePath ${q(ps)} -Verb RunAs -Wait -PassThru -ArgumentList @(${inner.map(q).join(',')}); exit $p.ExitCode`],
+  };
 }
 
 /**
@@ -196,6 +245,9 @@ export function buildTrayMenuTemplate(
       label: headerLabel,
       enabled: false,
     },
+    ...(state.layer3Off
+      ? [{ id: 'layer3-off', label: 'Camada 3 desligada (vigia de abas); sites e políticas seguem bloqueados', enabled: false }]
+      : []),
     { type: 'separator' },
     {
       id: 'quick-add',
@@ -270,6 +322,8 @@ export async function bootstrapElectronRuntime(): Promise<void> {
 
   let mainWindow: InstanceType<typeof BrowserWindow> | null = null;
   let tray: InstanceType<typeof Tray> | null = null;
+  // Fase 5.3: trocado pelo status do helper quando a Camada 3 do Windows sobe.
+  let isLayer3Off: () => boolean = () => false;
   let isQuitting = false;
   app.on('before-quit', () => {
     isQuitting = true;
@@ -279,19 +333,39 @@ export async function bootstrapElectronRuntime(): Promise<void> {
   // Sem fallback para daemon em processo: parar o serviço não pode devolver o app ao modo userland.
   const socketPath =
     !app.isPackaged && process.env.MONBLOCK_SOCKET_PATH ? process.env.MONBLOCK_SOCKET_PATH : DAEMON_SOCKET_PATH;
-  // W21: no Windows, segredo só vai para o pipe servido pelo serviço. O script mora em %ProgramFiles%
-  // (só admin grava); um script em pasta do usuário anularia a checagem.
-  const skipPipeCheck = !app.isPackaged && process.env.MONBLOCK_DEV_SKIP_PIPE_CHECK === '1';
+  // B2 (ADR-0019): no Windows instalado, o app só conversa com o daemon por canal autenticado e cifrado.
+  // Fixo no build (`app.isPackaged`), sem variável de ambiente nem argumento que desligue. A pública vem
+  // de `{app}\daemon.pub`, achada pelo próprio executável (antes vinha de `process.env.ProgramFiles`,
+  // que a pessoa controla); só admin grava em `{app}`. Substitui a checagem por PowerShell (W21).
+  const requireDaemonChannel = process.platform === 'win32' && app.isPackaged;
+  const daemonPublicKeyPath = path.join(path.dirname(process.execPath), '..', 'daemon.pub');
   const daemonClient = new DaemonClient({
     socketPath,
-    verifyServer:
-      process.platform === 'win32' && !skipPipeCheck
-        ? pipeServerVerifier(
-            path.win32.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'monBlock', 'pipe-server-check.ps1'),
-            socketPath
-          )
-        : undefined,
+    requireChannel: requireDaemonChannel,
+    daemonPublicKey: () => readDaemonPublicKey(daemonPublicKeyPath),
   });
+
+  // B2: regras assinadas pelo daemon, guardadas no perfil para o boot com o daemon fora. Só valem com a
+  // assinatura conferida e por até 7 dias; editar o arquivo invalida (não há como afrouxar por aqui).
+  const snapshotFile = path.join(app.getPath('userData'), 'rules-snapshot.json');
+  const saveRulesSnapshot = (snap: SignedSnapshot | undefined): void => {
+    if (!snap || !requireDaemonChannel) return;
+    try {
+      fs.writeFileSync(snapshotFile, JSON.stringify(snap));
+    } catch {
+      // perfil sem escrita: o boot seguinte usa só as regras padrão
+    }
+  };
+  const loadRulesSnapshot = (): ProtectionRuleset | null => {
+    if (!requireDaemonChannel) return null;
+    const key = readDaemonPublicKey(daemonPublicKeyPath);
+    if (!key) return null;
+    try {
+      return verifySnapshot<ProtectionRuleset>(JSON.parse(fs.readFileSync(snapshotFile, 'utf8')) as SignedSnapshot, key, Date.now());
+    } catch {
+      return null;
+    }
+  };
   const call = async (cmd: DaemonCommand): Promise<DaemonResponse> => {
     try {
       return await daemonClient.call(cmd);
@@ -374,6 +448,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
           partnerName,
           temporaryUnlockRemainingFormatted,
           cooldownRemainingFormatted,
+          layer3Off: isLayer3Off(),
         },
         {
           onQuickAdd: () => navigateMainWindow('rules'),
@@ -398,10 +473,21 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     }
   };
 
+  // Fase 5.8: todo canal confere o remetente (janela principal, frame da pasta do app) antes de agir.
+  const appRoot = path.resolve(CURRENT_DIR, '..');
+  const handleTrusted = (channel: string, fn: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown): void => {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isTrustedSender(event, mainWindow?.webContents, appRoot)) {
+        console.error(JSON.stringify({ level: 'error', event: 'ipc.untrusted_sender', channel }));
+        return buildProblem(403, 'Remetente não confiável', 'Canal restrito à janela do monBlock.', '/ipc/app');
+      }
+      return fn(event, ...args);
+    });
+  };
   // Registro dos canais IPC conectados ao MonBlockDaemon
-  ipcMain.handle('monblock:get-state', () => call({ type: 'GET_STATE' }));
+  handleTrusted('monblock:get-state', () => call({ type: 'GET_STATE' }));
   // Fonte única das categorias para a UI (RN-WEB-08): resumo + amostra, nunca a lista inteira.
-  ipcMain.handle('monblock:get-categories', () =>
+  handleTrusted('monblock:get-categories', () =>
     PREDEFINED_CATEGORIES.map((c) => ({
       id: c.id,
       namePt: c.namePt,
@@ -412,7 +498,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     }))
   );
   // Teste de endereço com o mesmo motor do vigia (palavra inteira, sufixo de domínio).
-  ipcMain.handle('monblock:check-url', (_event, payload: { input: string; rules: Record<string, unknown> }) => {
+  handleTrusted('monblock:check-url', (_event, payload: { input: string; rules: Record<string, unknown> }) => {
     const r = (payload?.rules ?? {}) as Record<string, unknown>;
     const arr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
     const inputStr = String(payload?.input ?? '').trim();
@@ -428,21 +514,33 @@ export async function bootstrapElectronRuntime(): Promise<void> {
       },
     });
   });
-  ipcMain.handle('monblock:daemon-status', () => daemonClient.status);
+  handleTrusted('monblock:daemon-status', () => daemonClient.status);
   // A versão exibida vem do app (package.json), não de um texto fixo no HTML.
-  ipcMain.handle('monblock:app-version', () => app.getVersion());
+  handleTrusted('monblock:app-version', () => app.getVersion());
 
-  // Reinstala o serviço abrindo o .pkg embutido no app (Fase 8); erro vira mensagem para a UI.
-  ipcMain.handle('monblock:reinstall-service', async () => {
-    const error = await shell.openPath(path.join(process.resourcesPath, 'monblockd.pkg'));
-    return error ? { status: 500, detail: `Não foi possível abrir o instalador: ${error}` } : { status: 200 };
+  // Reinstala o serviço (fase 5.8: por plataforma); erro vira mensagem para a UI.
+  handleTrusted('monblock:reinstall-service', async () => {
+    const action = reinstallServiceAction(process.platform, process.execPath, process.resourcesPath);
+    if (action.kind === 'unsupported') {
+      return { status: 501, detail: 'Reinstale o serviço pelo pacote do monBlock para a sua distribuição.' };
+    }
+    if (action.kind === 'open') {
+      const error = await shell.openPath(action.path);
+      return error ? { status: 500, detail: `Não foi possível abrir o instalador: ${error}` } : { status: 200 };
+    }
+    const { execFile } = await import('node:child_process');
+    return new Promise((resolve) => {
+      execFile(action.file, action.args, { windowsHide: true, timeout: 5 * 60_000 }, (err) =>
+        resolve(err ? { status: 500, detail: 'A reinstalação não terminou (UAC recusado ou falha do instalador).' } : { status: 200 })
+      );
+    });
   });
 
   // Verificação e download assistido de atualizações (In-App Updater)
   // Zero-Trust: o download usa só o que o próprio processo principal verificou. Antes, URL e hash vinham do
   // renderer, e um renderer comprometido poderia mandar baixar e abrir qualquer executável.
   let lastUpdateCheck: Awaited<ReturnType<typeof checkForAppUpdates>> | null = null;
-  ipcMain.handle('monblock:check-updates', async () => {
+  handleTrusted('monblock:check-updates', async () => {
     const currentVersion = app.getVersion();
     const result = await checkForAppUpdates({ currentVersion });
     lastUpdateCheck = result;
@@ -456,7 +554,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     return result;
   });
 
-  ipcMain.handle('monblock:download-update', async () => {
+  handleTrusted('monblock:download-update', async () => {
     if (!lastUpdateCheck?.hasUpdate || !lastUpdateCheck.installerUrl) {
       return { success: false, error: 'Nenhuma atualização verificada para esta plataforma.' };
     }
@@ -478,7 +576,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
 
   // Sem parâmetros do renderer: caminho e URL fixos. Rebaixa o perfil só se o daemon não o vê instalado
   // (o macOS descarta perfis baixados e não aprovados; baixar de novo um já instalado duplica a entrada).
-  ipcMain.handle('monblock:open-profile-settings', async () => {
+  handleTrusted('monblock:open-profile-settings', async () => {
     try {
       const res = await call({ type: 'GET_STATE' });
       if (!('state' in res && res.state.browserProfileInstalled === true)) {
@@ -492,7 +590,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     }
   });
 
-  ipcMain.handle('monblock:set-bot-token', async (_event, payload: { token?: string; currentPartnerPassword?: string }) => {
+  handleTrusted('monblock:set-bot-token', async (_event, payload: { token?: string; currentPartnerPassword?: string }) => {
     return call({
       type: 'SET_BOT_TOKEN',
       token: payload?.token ?? '',
@@ -500,7 +598,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
 
-  ipcMain.handle('monblock:initiate-pairing-link', async (_event, payload: { partnerName?: string; currentPartnerPassword?: string }) => {
+  handleTrusted('monblock:initiate-pairing-link', async (_event, payload: { partnerName?: string; currentPartnerPassword?: string }) => {
     return call({
       type: 'INITIATE_PAIRING_LINK',
       partnerName: payload?.partnerName ?? '',
@@ -508,7 +606,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
 
-  ipcMain.handle('monblock:initiate-pairing', async (_event, payload: {
+  handleTrusted('monblock:initiate-pairing', async (_event, payload: {
     partnerName?: string;
     telegramChatId?: string;
     currentPartnerPassword?: string;
@@ -521,7 +619,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
 
-  ipcMain.handle('monblock:check-pairing-status', async () => {
+  handleTrusted('monblock:check-pairing-status', async () => {
     const res = await call({ type: 'CHECK_PAIRING_STATUS' });
     if (res.status === 200 && 'paired' in res && res.paired) {
       await refreshTrayMenu();
@@ -529,11 +627,11 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     return res;
   });
 
-  ipcMain.handle('monblock:cancel-pairing', async () => {
+  handleTrusted('monblock:cancel-pairing', async () => {
     return call({ type: 'CANCEL_PAIRING' });
   });
 
-  ipcMain.handle('monblock:pair-partner', async (_event, payload: {
+  handleTrusted('monblock:pair-partner', async (_event, payload: {
     partnerName?: string;
     telegramChatId?: string;
     password?: string;
@@ -547,7 +645,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     return res;
   });
 
-  ipcMain.handle('monblock:enable-category', async (_event, payload: { categoryId: string }) => {
+  handleTrusted('monblock:enable-category', async (_event, payload: { categoryId: string }) => {
     const current = await call({ type: 'GET_STATE' });
     if (!('state' in current)) return current;
     const prevRules = current.state.rules;
@@ -558,7 +656,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
 
-  ipcMain.handle('monblock:add-batch-domains', async (_event, payload: { domains: string[] }) => {
+  handleTrusted('monblock:add-batch-domains', async (_event, payload: { domains: string[] }) => {
     const current = await call({ type: 'GET_STATE' });
     if (!('state' in current)) return current;
     const prevRules = current.state.rules;
@@ -569,7 +667,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
 
-  ipcMain.handle('monblock:add-keywords', async (_event, payload: { keywords: string[] }) => {
+  handleTrusted('monblock:add-keywords', async (_event, payload: { keywords: string[] }) => {
     const current = await call({ type: 'GET_STATE' });
     if (!('state' in current)) return current;
     const prevRules = current.state.rules;
@@ -581,7 +679,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
   });
 
   // Voltar a bloquear um endereço liberado é endurecer a regra: não exige senha do Ajudante.
-  ipcMain.handle('monblock:remove-allowlist-domain', async (_event, payload: { domain: string }) => {
+  handleTrusted('monblock:remove-allowlist-domain', async (_event, payload: { domain: string }) => {
     const current = await call({ type: 'GET_STATE' });
     if (!('state' in current)) return current;
     const prevRules = current.state.rules;
@@ -591,7 +689,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
 
-  ipcMain.handle('monblock:request-unblock', async (_event, payload: {
+  handleTrusted('monblock:request-unblock', async (_event, payload: {
     domain?: string;
     reason?: string;
     durationMinutes?: number;
@@ -608,7 +706,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     });
   });
 
-  ipcMain.handle('monblock:verify-offline-token', async (_event, payload: {
+  handleTrusted('monblock:verify-offline-token', async (_event, payload: {
     challengeCode: string;
     token: string;
     target?: string;
@@ -623,7 +721,7 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     return res;
   });
 
-  ipcMain.handle('monblock:verify-recovery-code', async (_event, payload: {
+  handleTrusted('monblock:verify-recovery-code', async (_event, payload: {
     recoveryCode: string;
     target: string;
   }) => {
@@ -639,13 +737,13 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     return res;
   });
 
-  ipcMain.handle('monblock:trigger-emergency-cooldown', async () => {
+  handleTrusted('monblock:trigger-emergency-cooldown', async () => {
     const res = await call({ type: 'TRIGGER_EMERGENCY_COOLDOWN' });
     await refreshTrayMenu();
     return res;
   });
 
-  ipcMain.handle('monblock:request-authorized-uninstall', async (_event, payload: {
+  handleTrusted('monblock:request-authorized-uninstall', async (_event, payload: {
     authMethod: 'PASSWORD' | 'PERMANENT_TOKEN' | 'COOLDOWN_72H';
     credential: string;
     challengeCode?: string;
@@ -681,6 +779,13 @@ export async function bootstrapElectronRuntime(): Promise<void> {
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
+  // Fase 5.8 (Windows): no logoff/desligamento o "fechar vira ocultar" segurava o fim da sessão
+  // ("um app está impedindo o desligamento"). A proteção vive no serviço; o app pode sair.
+  mainWindow.on('query-session-end', () => {
+    isQuitting = true;
+  });
+  mainWindow.on('session-end', () => app.quit());
+
   mainWindow.on('close', (event) => {
     if (mainWindow) {
       handleWindowCloseEvent(event, mainWindow, isQuitting);
@@ -707,10 +812,13 @@ export async function bootstrapElectronRuntime(): Promise<void> {
   setInterval(() => void refreshTrayMenu(), 30_000);
 
   // Camada 3 (ADR-0002): vigia de abas. macOS pelo AppleScript; Windows pelo helper persistente (W5–W8).
-  let watcherRules = createDefaultPersistentState().rules;
+  // Boot com o daemon fora: as últimas regras assinadas (B2) em vez de só o padrão "adult".
+  let watcherRules = loadRulesSnapshot() ?? createDefaultPersistentState().rules;
   const fetchWatcherState = async (): Promise<WatcherLoopState | null> => {
     const res = await call({ type: 'GET_STATE' });
-    return 'state' in res ? { rules: res.state.rules, temporaryGrants: res.state.temporaryGrants } : null;
+    if (!('state' in res)) return null;
+    saveRulesSnapshot(res.state.rulesSnapshot);
+    return { rules: res.state.rules, temporaryGrants: res.state.temporaryGrants };
   };
   if (process.platform === 'darwin') {
     startBrowserWatcherLoop({
@@ -721,14 +829,26 @@ export async function bootstrapElectronRuntime(): Promise<void> {
   } else if (process.platform === 'win32') {
     const helper = new ForegroundHelper({
       // Sem isso a pessoa veria "Proteção ativa" sem saber que a Camada 3 parou (o hosts e as políticas seguem).
-      onUnavailable: () =>
+      onUnavailable: () => {
         notificationManager.notify({
           id: 'layer3-unavailable',
           title: 'monBlock — vigia de abas desligado',
           body: 'O Windows bloqueou o PowerShell que o monBlock usa para ver as abas. O bloqueio de sites e as políticas dos navegadores continuam ativos.',
           force: true,
-        }),
+        });
+        void refreshTrayMenu();
+      },
+      onDegraded: () => {
+        notificationManager.notify({
+          id: 'layer3-degraded',
+          title: 'monBlock — vigia de abas travando',
+          body: 'O vigia de abas parou de responder várias vezes seguidas e está sendo reiniciado. O bloqueio de sites e as políticas dos navegadores continuam ativos.',
+          force: true,
+        });
+        void refreshTrayMenu();
+      },
     });
+    isLayer3Off = () => helper.status() === 'unavailable' || helper.status() === 'degraded';
     const stopWatcher = startBrowserWatcherLoop({
       watcher: new WindowsBrowserWatcher({
         adapter: new WindowsBrowserTabAdapter({
@@ -742,6 +862,8 @@ export async function bootstrapElectronRuntime(): Promise<void> {
       onRules: (rules) => (watcherRules = rules),
       // CLM/AppLocker: o helper desiste após 3 tentativas e a Camada 3 fica desligada (as Camadas 1/2 seguem).
       isAvailable: () => helper.status() !== 'unavailable',
+      revive: () => helper.revive(),
+      isReady: () => helper.status() === 'ready',
     });
     app.on('will-quit', () => {
       stopWatcher();

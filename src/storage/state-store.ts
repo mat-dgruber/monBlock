@@ -67,6 +67,8 @@ export interface MonBlockPersistentState {
   cleanShutdown?: boolean;
   /** Debounce do aviso de adulteração (1 por hora). */
   lastDriftAlertMs?: number;
+  /** Fase 4.3: último aviso ao Ajudante do cooldown de emergência em curso (1 no início e 1 a cada 24 h). */
+  lastCooldownAlert?: { startedAtMs: number; atMs: number };
   /** Bot do Telegram do usuário (T0): o token fica só no cofre do daemon e nunca sai por IPC. */
   telegramBot?: { token: string; username: string; setAtMs: number };
   /** Pedidos de liberação ao Ajudante (T1); transições gravadas junto do estado. */
@@ -110,6 +112,22 @@ export interface ReconcileResult {
   healedVaults: VaultId[];
   tamperDetected: boolean;
   alert?: string;
+  /**
+   * Algum cofre falhou na leitura por E/S (EBUSY, EACCES…), não por não existir nem por adulteração.
+   * O store fica somente-leitura até uma leitura dos 3 sem erro (B3, review 2026-11-29).
+   */
+  ioError?: boolean;
+}
+
+/**
+ * Escrita recusada porque um cofre falhou na leitura por E/S: gravar agora sobrescreveria o estado bom
+ * (credenciais do Ajudante, listas, relógio) com o estado padrão ou com um cofre antigo.
+ */
+export class VaultUnavailableError extends Error {
+  constructor() {
+    super('Cofres indisponíveis para escrita (falha de E/S na leitura); tente de novo no próximo ciclo.');
+    this.name = 'VaultUnavailableError';
+  }
 }
 
 // MARK: - Fábrica de Estado Padrão (Fail-Closed Default)
@@ -181,6 +199,7 @@ export class TripleStateStore {
   private readonly integrityKey: string;
   private readonly encryptionKey: Buffer;
   private readonly tombstonePath: string;
+  private readOnly = false;
 
   constructor(options: TripleStateStoreOptions) {
     this.tombstonePath = options.tombstonePath ?? path.join(path.dirname(options.sealPath), 'tombstone');
@@ -251,6 +270,7 @@ export class TripleStateStore {
    * exigindo sucesso em pelo menos 2 de 3 cofres (quórum).
    */
   public save(state: MonBlockPersistentState): void {
+    if (this.readOnly) throw new VaultUnavailableError();
     const hmac = this.computeHmac(state);
     const envelope: SignedVaultEnvelope = { state, hmac };
     const errors: unknown[] = [];
@@ -280,7 +300,13 @@ export class TripleStateStore {
 
   /** Grava o tombstone cifrado (o chatId do Ajudante anterior não fica legível). */
   public writeTombstone(tombstone: PairingTombstone): void {
+    if (this.readOnly) throw new VaultUnavailableError();
     this.writeSealedAtomically(this.tombstonePath, JSON.stringify(tombstone));
+  }
+
+  /** Somente-leitura enquanto a última leitura teve falha de E/S em algum cofre (B3). */
+  public isReadOnly(): boolean {
+    return this.readOnly;
   }
 
   /**
@@ -308,6 +334,7 @@ export class TripleStateStore {
 
   /** Só na desinstalação autorizada. */
   public clearTombstone(): void {
+    if (this.readOnly) throw new VaultUnavailableError();
     fs.rmSync(this.tombstonePath, { force: true });
   }
 
@@ -327,7 +354,9 @@ export class TripleStateStore {
       raw = fs.readFileSync(filePath, 'utf8');
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | undefined)?.code;
-      if (code === 'ENOENT' || !fs.existsSync(filePath)) {
+      // Só ENOENT é "não existe". Antes, `!existsSync` também contava como inexistente, e um EACCES no
+      // diretório virava "inicialização limpa" (B3).
+      if (code === 'ENOENT') {
         return { exists: false, valid: false, ioError: false };
       }
       return { exists: true, valid: false, ioError: true };
@@ -360,6 +389,11 @@ export class TripleStateStore {
       ...this.readVault(v.filePath),
     }));
 
+    // B3: qualquer falha de E/S → somente-leitura até a próxima leitura dos 3 sem erro. Nada de save,
+    // cura ou tombstone: gravar agora poderia trocar o estado bom pelo padrão ou por um cofre antigo.
+    const hasIoError = readings.some((r) => r.ioError);
+    this.readOnly = hasIoError;
+
     const anyExists = readings.some((r) => r.exists);
     const validReadings = readings.filter(
       (r): r is typeof r & { state: MonBlockPersistentState; hmac: string } =>
@@ -379,7 +413,6 @@ export class TripleStateStore {
 
     // Sabotagem total ou falha de leitura (0 cofres íntegros lidos) -> Fail-Closed
     if (validReadings.length === 0) {
-      const hasIoError = readings.some((r) => r.ioError);
       const failClosedState: MonBlockPersistentState = {
         ...createDefaultPersistentState(),
         paired: expectPaired,
@@ -398,9 +431,11 @@ export class TripleStateStore {
       return {
         state: failClosedState,
         healedVaults: hasIoError ? [] : ['primary', 'keychain', 'seal'],
-        tamperDetected: true,
-        alert:
-          'ALERTA CRÍTICO: Adulteração detectada nos 3 cofres de persistência. Modo Fail-Closed ativado (adult + lockIncognito mantidos).',
+        tamperDetected: !hasIoError,
+        ioError: hasIoError,
+        alert: hasIoError
+          ? undefined
+          : 'ALERTA CRÍTICO: Adulteração detectada nos 3 cofres de persistência. Modo Fail-Closed ativado (adult + lockIncognito mantidos).',
       };
     }
 
@@ -424,7 +459,7 @@ export class TripleStateStore {
       hmac: winner.hmac,
     };
 
-    for (const r of readings) {
+    for (const r of hasIoError ? [] : readings) {
       if (!r.valid || r.hmac !== winner.hmac) {
         try {
           this.writeVaultAtomically(r.filePath, winnerEnvelope);
@@ -438,7 +473,8 @@ export class TripleStateStore {
     return {
       state: winner.state,
       healedVaults,
-      tamperDetected,
+      tamperDetected: tamperDetected && !hasIoError,
+      ...(hasIoError ? { ioError: true } : {}),
     };
   }
 }

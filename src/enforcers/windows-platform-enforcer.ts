@@ -15,13 +15,14 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process';
+import { systemExe } from './windows-system-exe.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { POLICY_DOMAIN_LIMIT } from '../domain/categories.js';
 import type { ProtectionRuleset } from '../storage/state-store.js';
 import { FAMILY_DNS_DOH_TEMPLATE, familyDnsFor } from './browser-policy-enforcer.js';
-import { applyAtomicHostsBlock, buildManagedHostsContent, rollbackHostsFromBackup } from './hosts-enforcer.js';
+import { applyAtomicHostsBlock, buildManagedHostsContent, removeManagedHostsBlock, runIsolatedSteps } from './hosts-enforcer.js';
 import {
   resolveEffectiveBlockedDomains,
   writeFileAtomically,
@@ -194,7 +195,7 @@ export function defaultWindowsCommandExecutor(
 ): (cmd: string, args: string[]) => Promise<void> {
   return async (cmd: string, args: string[]): Promise<void> => {
     if (platform !== 'win32') return;
-    await execFileAsync(cmd, args, { timeout: 30_000, windowsHide: true });
+    await execFileAsync(systemExe(cmd), args, { timeout: 30_000, windowsHide: true });
   };
 }
 
@@ -203,7 +204,7 @@ export function defaultWindowsRegistryReader(
 ): (cliKey: string) => string | null {
   if (platform !== 'win32') return () => null;
   return (cliKey) =>
-    execFileSync('reg', ['query', cliKey, '/s'], { encoding: 'utf8', timeout: 5_000, windowsHide: true });
+    execFileSync(systemExe('reg'), ['query', cliKey, '/s'], { encoding: 'utf8', timeout: 5_000, windowsHide: true });
 }
 
 const sameValue = (a: RegValue | undefined, b: RegValue): boolean => a?.type === b.type && a.data === b.data;
@@ -362,13 +363,6 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
   }
 
   public async restoreSystemCleanState(): Promise<void> {
-    const restored = rollbackHostsFromBackup(this.hostsPath);
-    if (!restored && fs.existsSync(this.hostsPath)) {
-      const current = fs.readFileSync(this.hostsPath, 'utf8');
-      const cleaned = current.replace(/# >>> MONBLOCK START >>>[\s\S]*?# <<< MONBLOCK END <<<\r?\n?/g, '').trimEnd();
-      writeFileAtomically(this.hostsPath, cleaned ? `${cleaned}\n` : '');
-    }
-
     // Melhor esforço: uma chave ausente não impede a limpeza das outras. Remove tudo que o monBlock grava
     // (W12); as chaves raiz dos navegadores ficam, porque podem ter políticas de outra origem.
     const ignore = async (args: string[]) => {
@@ -378,17 +372,30 @@ export class WindowsPlatformEnforcer implements PlatformEnforcer {
         // chave/valor já ausente
       }
     };
-    for (const rootKey of WINDOWS_CHROMIUM_REGISTRY_KEYS) {
-      await ignore(['delete', `${rootKey}\\URLBlocklist`, '/f']);
-      await ignore(['delete', `${rootKey}\\URLAllowlist`, '/f']);
-      for (const value of ['DnsOverHttpsMode', 'DnsOverHttpsTemplates', 'IncognitoModeAvailability', 'InPrivateModeAvailability']) {
-        await ignore(['delete', rootKey, '/v', value, '/f']);
-      }
-    }
-    await ignore(['delete', `${WINDOWS_FIREFOX_REGISTRY_KEY}\\WebsiteFilter`, '/f']);
-    await ignore(['delete', `${WINDOWS_FIREFOX_REGISTRY_KEY}\\DNSOverHTTPS`, '/f']);
-    await ignore(['delete', WINDOWS_FIREFOX_REGISTRY_KEY, '/v', 'DisablePrivateBrowsing', '/f']);
-
-    if (fs.existsSync(this.regTarget)) fs.rmSync(this.regTarget, { force: true });
+    // Fase 5.4: passos isolados; um que falha não impede os outros e a falha chega ao daemon (500).
+    await runIsolatedSteps([
+      ['hosts', () => removeManagedHostsBlock(this.hostsPath)],
+      [
+        'politicas-chromium',
+        async () => {
+          for (const rootKey of WINDOWS_CHROMIUM_REGISTRY_KEYS) {
+            await ignore(['delete', `${rootKey}\\URLBlocklist`, '/f']);
+            await ignore(['delete', `${rootKey}\\URLAllowlist`, '/f']);
+            for (const value of ['DnsOverHttpsMode', 'DnsOverHttpsTemplates', 'IncognitoModeAvailability', 'InPrivateModeAvailability']) {
+              await ignore(['delete', rootKey, '/v', value, '/f']);
+            }
+          }
+        },
+      ],
+      [
+        'politicas-firefox',
+        async () => {
+          await ignore(['delete', `${WINDOWS_FIREFOX_REGISTRY_KEY}\\WebsiteFilter`, '/f']);
+          await ignore(['delete', `${WINDOWS_FIREFOX_REGISTRY_KEY}\\DNSOverHTTPS`, '/f']);
+          await ignore(['delete', WINDOWS_FIREFOX_REGISTRY_KEY, '/v', 'DisablePrivateBrowsing', '/f']);
+        },
+      ],
+      ['arquivo-reg', () => fs.existsSync(this.regTarget) && fs.rmSync(this.regTarget, { force: true })],
+    ]);
   }
 }

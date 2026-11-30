@@ -6,6 +6,45 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-29
+### Segurança
+- **Windows, canal autenticado e cifrado entre o app e o daemon (ADR-0019, B2 do review de 2026-11-29).** Um usuário comum conseguia criar outra instância do pipe `\\.\pipe\monblockd` e se passar pelo daemon (ler a senha do Ajudante, responder um estado falso). Agora o app só conversa por canal X25519 + Ed25519 + AES-256-GCM, provado com a chave do daemon instalada em `{app}\daemon.pub`. Um relay no meio só vê texto cifrado.
+  - O daemon não cai mais se o pipe for sequestrado: segue aplicando o bloqueio e tenta abrir de novo.
+  - O app guarda as regras assinadas pelo daemon para o boot com o daemon fora.
+- **Categorias em maiúsculas passavam pela catraca (B1):** `["ADULT"]` desligava o bloqueio adulto sem o Ajudante. A entrada do `MUTATE_RULES` agora é validada e normalizada, e os estados antigos são corrigidos na subida.
+- **Senha do Ajudante:** entra no limite de tentativas também no `MUTATE_RULES`.
+- **Cofres em falha de E/S (B3):** antivírus ou disco travando os cofres faziam o daemon gravar o estado padrão por cima e apagar as credenciais do Ajudante. Agora ele fica em somente-leitura, protegido pelo último estado bom, até os cofres voltarem.
+- **Liberações nunca viram "tudo liberado":**
+  - o código offline do Ajudante e o código de emergência recusam o curinga `*`, ou a falta de domínio, e não consomem o código;
+  - o código offline libera o domínio do pedido salvo com aquele desafio.
+- **DATA_DIR do Windows:**
+  - uma pasta `%ProgramData%\monBlock` pré-criada por usuário comum vai para `monBlock.quarentena-<data>` na instalação;
+  - o boot confere **dono e ACEs** da pasta e de tudo dentro dela por lista de permissão (só SYSTEM e Administradores).
+- **Novos alertas ao Ajudante:**
+  - a espera de 72 h para desinstalar foi iniciada (e um lembrete a cada 24 h);
+  - o serviço ficou parado com o computador ligado, mesmo com desligamento limpo.
+- **Windows:** `reg`, `icacls`, `ipconfig`, `powershell` e `whoami` rodam pelo caminho absoluto em `System32`, nunca pelo PATH.
+- **Dados ao app:**
+  - o status do pareamento mascara o chat do Telegram do Ajudante;
+  - o motivo do bloqueio enviado ao Ajudante é calculado pelo daemon, não vem do app.
+
+### Adicionado
+- Windows, Camada 3 (ADR-0018):
+  - **URL real:** a vigia de abas lê a URL da aba ativa por UI Automation em Chrome, Edge, Brave e Dia, e pega sites bloqueados mesmo quando o domínio não aparece no título. A URL fica só em memória, nunca em log.
+  - **Mesma aba:** no Chrome, no Edge e no Brave, a página de bloqueio substitui o site na própria aba (`SetValue` na barra de endereço + um Enter, só se todas as travas passarem: mesma janela, foco na barra com a URL, sem digitação nos últimos 300 ms). No Dia e em recusa definitiva, abre em aba nova como antes.
+
+### Corrigido
+- Windows, Camada 3:
+  - o limite de 3 redirecionamentos por minuto conta só abas novas (a troca na mesma aba não abre aba);
+  - recusa passageira da mesma aba (a pessoa acabou de digitar) tenta de novo no próximo ciclo, em vez de abrir uma aba no navegador padrão fora da vista.
+- **Confiabilidade e falhas silenciosas (fase 5 do review de 2026-11-29):**
+  - watchdog: falha ao aplicar as regras vira alerta (`apply:<erro>`) em vez de parar o tick; o limite de 1 alerta de drift por hora só conta depois de um envio confirmado; adulteração dos cofres avisa o Ajudante; drift sempre registrado em WARN;
+  - Camada 3: o vigia de abas desligado tenta de novo depois de 5, 15 e 60 min (antes só reabrindo o app); 5 travamentos seguidos do helper geram um aviso; a bandeja mostra "Camada 3 desligada";
+  - desinstalação: o hosts perde só o bloco do monBlock (o que a pessoa acrescentou fica) e o backup nunca guarda o bloco; os passos de limpeza rodam isolados; falha na limpeza ou no agendamento responde erro e volta a proteger; o watchdog não reaplica as regras durante a limpeza; no Windows o desinstalador roda de `%ProgramData%\monBlock-uninstall\`, e sobrevive a uma queda no meio;
+  - instalador do Windows: falha do `install-service.ps1` aparece para a pessoa e o setup sai com código 3 (antes terminava "com sucesso" sem serviço);
+  - macOS e Linux: comandos do sistema com prazo de 30 s; no Linux, como root, a falha é registrada e propagada;
+  - app: todos os canais IPC conferem o remetente; a navegação compara o caminho inteiro com a pasta do app; "reinstalar serviço" funciona no Windows (UAC); logoff e desligamento do Windows não ficam presos pelo app.
+
 ## [0.11.0] - 2026-11-29
 ### Adicionado
 - DNS família nos navegadores (ADR-0017): com a categoria Adulto ativa, Chrome, Edge, Brave, Chromium, Vivaldi, Dia, Arc e Firefox usam DNS-over-HTTPS `secure` travado na Cloudflare for Families. Sites adultos fora das listas (caso real: `porndos.com`) deixam de carregar. Desligar a categoria (pelo Ajudante) volta o DoH para `off` e remove o template. No Windows, o drift acusa o valor que sobrar.
