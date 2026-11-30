@@ -5,6 +5,8 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+
+## [0.12.0] - 2026-11-29
 ### Segurança
 - **Windows, canal autenticado e cifrado entre o app e o daemon (ADR-0019, B2 do review de 2026-11-29).** Um usuário comum conseguia criar outra instância do pipe `\\.\pipe\monblockd` e se passar pelo daemon (ler a senha do Ajudante, responder um estado falso). Agora o app só conversa por canal X25519 + Ed25519 + AES-256-GCM, provado com a chave do daemon instalada em `{app}\daemon.pub`. Um relay no meio só vê texto cifrado.
   - O daemon não cai mais se o pipe for sequestrado: segue aplicando o bloqueio e tenta abrir de novo.
