@@ -2,19 +2,17 @@
 
 # 🛡️ monBlock
 
-**Bloqueador Web de Alta Resiliência, Defesa em Profundidade e Prestação de Contas para macOS**
+**Bloqueador de sites com prestação de contas para Windows e macOS**
 
 [![CI Pipeline](https://github.com/mat-dgruber/monBlock/actions/workflows/ci.yml/badge.svg)](https://github.com/mat-dgruber/monBlock/actions/workflows/ci.yml)
-[![Plataforma: macOS](<https://img.shields.io/badge/Plataforma-macOS%2013%2B%20(Ventura%2C%20Sonoma%2C%20Sequoia)-000000.svg?logo=apple&logoColor=white>)](#requisitos-do-sistema)
-[![Arquitetura: Universal](<https://img.shields.io/badge/Arquitetura-Apple%20Silicon%20%7C%20Intel%20(Universal)-blue.svg>)](#requisitos-do-sistema)
-[![Versão](https://img.shields.io/badge/Versão-0.11.0%20(pré--release)-orange.svg)](https://github.com/mat-dgruber/monBlock/releases/tag/v0.11.0)
-[![Daemon: Node SEA](https://img.shields.io/badge/Daemon-Node%2022%20SEA%20Root-green.svg)](scripts/build-daemon-sea.sh)
-[![UI: Electron](https://img.shields.io/badge/UI-Electron%20Desktop-47848F.svg?logo=electron&logoColor=white)](src/main/main.ts)
-[![Acessibilidade](https://img.shields.io/badge/A11y-WCAG%202.2%20AAA-brightgreen.svg)](docs/design/tokens.css)
+[![Versão](https://img.shields.io/badge/Versão-0.12.0%20(pré--release)-orange.svg)](https://github.com/mat-dgruber/monBlock/releases/tag/v0.12.0)
+[![Windows](https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20(x64)-0078D4.svg?logo=windows&logoColor=white)](#-instalação-no-windows)
+[![macOS](https://img.shields.io/badge/macOS-13%2B%20(Universal)-000000.svg?logo=apple&logoColor=white)](#-instalação-no-macos)
+[![Linux](https://img.shields.io/badge/Linux-experimental-lightgrey.svg?logo=linux&logoColor=white)](#-linux-experimental)
 
 <p align="center">
-  Projetado para interromper impulsos compulsivos e dependência digital (pornografia, apostas, redes sociais).<br>
-  <b>Catraca Unidirecional</b> · <b>Defesa em 3 Camadas</b> · <b>Guardião Remoto via Telegram</b> · <b>Daemon Root Resiliente</b>
+  Feito para interromper impulsos (pornografia, apostas, redes sociais) sem depender só da força de vontade.<br>
+  <b>Catraca</b> (bloquear é livre, desbloquear exige o Ajudante) · <b>3 camadas de bloqueio</b> · <b>Ajudante pelo Telegram</b> · <b>Serviço de sistema</b>
 </p>
 
 </div>
@@ -23,319 +21,323 @@
 
 ## 📑 Sumário
 
-- [Visão Geral & Filosofia](#-visão-geral--filosofia)
-- [Arquivos de Build & Downloads](#-arquivos-de-build--downloads)
-- [Guia de Instalação Passo a Passo](#-guia-de-instalação-passo-a-passo)
-- [Arquitetura Split Privilegiada](#-arquitetura-split-privilegiada)
-- [Defesa em Profundidade (3 Camadas)](#-defesa-em-profundidade-3-camadas)
-- [Catraca Unidirecional & Ajudante (Telegram)](#-catraca-unidirecional--ajudante-telegram)
-- [Catálogo de 11 Categorias](#-catálogo-de-11-categorias)
-- [Design System & Interface](#-design-system--interface)
-- [Guia do Desenvolvedor (Compilação & Testes)](#-guia-do-desenvolvedor-compilação--testes)
-- [Desinstalação Autorizada](#-desinstalação-autorizada)
-- [Resolução de Problemas (FAQ)](#-resolução-de-problemas-faq)
-- [Governança & ADRs](#-governança--adrs)
+- [O que é o monBlock](#-o-que-é-o-monblock)
+- [Antes de instalar: checklist](#-antes-de-instalar-checklist)
+- [Instalação no Windows](#-instalação-no-windows)
+- [Instalação no macOS](#-instalação-no-macos)
+- [Linux (experimental)](#-linux-experimental)
+- [Primeiros passos no app](#-primeiros-passos-no-app)
+- [Uso no dia a dia](#-uso-no-dia-a-dia)
+- [Guia do Ajudante (Telegram)](#-guia-do-ajudante-telegram)
+- [Como pedir um desbloqueio](#-como-pedir-um-desbloqueio)
+- [Categorias](#-categorias)
+- [O que o monBlock protege (e o que não protege)](#-o-que-o-monblock-protege-e-o-que-não-protege)
+- [Atualização](#-atualização)
+- [Desinstalação](#-desinstalação)
+- [Resolução de problemas](#-resolução-de-problemas)
+- [Privacidade](#-privacidade)
+- [Como funciona por dentro](#-como-funciona-por-dentro)
+- [Guia do desenvolvedor](#-guia-do-desenvolvedor)
+- [Governança e ADRs](#-governança-e-adrs)
 
 ---
 
-## 🎯 Visão Geral & Filosofia
+## 🎯 O que é o monBlock
 
-A maioria dos bloqueadores de conteúdo falha exatamente no momento em que você mais precisa deles: em instantes de impulso, o próprio usuário desmarca extensões no navegador, desinstala o aplicativo ou ajusta o relógio do sistema para contornar o limite de tempo.
+A maioria dos bloqueadores falha no momento de impulso: dá para desligar a extensão, fechar o app, mudar o relógio ou desinstalar. O monBlock parte de outra premissa:
 
-O **monBlock** foi construído sob uma premissa diferente:
+1. **Bloquear é instantâneo; desbloquear é deliberado.** Qualquer bloqueio novo vale na hora. Afrouxar uma regra exige o **Ajudante** (uma pessoa de confiança), um código de emergência ou uma espera de 72 horas.
+2. **O bloqueio não mora no app.** Ele roda num **serviço do sistema** (`monblockd`), como SYSTEM no Windows e como root no macOS. Fechar o app, matar o processo ou apagar a pasta do usuário não desliga nada.
+3. **O Ajudante fica sabendo.** Pedidos de desbloqueio, adulteração de arquivos, serviço parado e a espera de 72 h para desinstalar geram aviso no Telegram do Ajudante.
 
-1. **Ativação Instantânea, Desativação Deliberada (Catraca Append-Only):** Qualquer nova restrição ou categoria bloqueada entra em vigor imediatamente sem fricção. No entanto, enfraquecer ou desativar regras exige autorização externa.
-2. **Custódia Exclusiva do Ajudante:** Códigos de desbloqueio de emergência e tokens definitivos ficam sob controle exclusivo de um parceiro de confiança cadastrado via Telegram.
-3. **Resistência a Adulteração Local:** A imposição técnica não depende do aplicativo visual; ela roda em um **daemon privilegiado de nível root** (`monblockd`), ancorado no `launchd` do macOS, imune a encerramentos forçados (`Cmd+Q` ou `kill`), manipulações do relógio do sistema ou deleção de pastas de configuração de usuário.
-
----
-
-## 📦 Arquivos de Build & Downloads
-
-Os pacotes oficiais de distribuição são compilados e assinados automaticamente no fluxo de integração contínua (CI) e estão disponíveis para download na aba [**Releases**](https://github.com/mat-dgruber/monBlock/releases) ou como artefatos recentes na aba [**Actions**](https://github.com/mat-dgruber/monBlock/actions).
-
-| Artefato de Build               | Arquivo                                         | Descrição                                                                                                                                                                     | Instalação                                                    |
-| :------------------------------ | :---------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
-| **Aplicativo Desktop (UI)**     | `monBlock-app.zip`<br>_(contém `monBlock.app`)_ | Interface visual do usuário, assistente de onboarding, dashboard de categorias, menu na bandeja (tray) do macOS e ferramenta de reparo/reinstalação.                          | Descompactar e mover para `/Applications`                     |
-| **Instalador do Daemon (Root)** | `monblockd.pkg`                                 | Pacote `.pkg` com o daemon privilegiado `monblockd` (binário nativo universal), configuração do LaunchDaemon, perfil corporativo para navegadores e página de bloqueio local. | Executar instalador do macOS com privilégios de Administrador |
-
-> [!NOTE]
-> O pacote `monBlock.app` já traz embutido o instalador `monblockd.pkg` em seus recursos internos. No entanto, para a primeira configuração, o instalador `.pkg` instala e inicializa o serviço de sistema de forma assistida.
-
-### Requisitos do Sistema
-
-- **Sistema Operacional:** macOS 13.0 (Ventura), macOS 14.0 (Sonoma) ou macOS 15.0 (Sequoia).
-- **Processador:** Binário Universal nativo para **Apple Silicon** (`arm64` - M1/M2/M3/M4) e **Intel** (`x86_64`).
-- **Navegadores Suportados:** Safari, Google Chrome (incluindo Beta e Canary), Brave, Arc, Dia, Facet, Microsoft Edge, Vivaldi, Opera, Chromium e Mozilla Firefox. O perfil de políticas cobre os navegadores Chromium (Chrome, Brave, Edge, Vivaldi, Opera, Chromium, Chrome Beta/Canary) e o Firefox; o vigia de abas (palavras-chave e redirecionamento) cobre os navegadores suportados com automação e acessibilidade (Safari, Chromium e derivados, Arc, Dia, Facet), com leitura limitada no Firefox.
+> [!IMPORTANT]
+> **Pré-release.** A versão atual (0.12.0) é uma pré-release, publicada só para Windows. O macOS funciona compilando do código-fonte ou pelos artefatos do CI. O instalador do Windows ainda não tem assinatura Authenticode.
 
 ---
 
-## 🚀 Guia de Instalação Passo a Passo
+## ✅ Antes de instalar: checklist
 
-Para garantir que a proteção seja completa e ininterrupta, siga os 5 passos abaixo:
+O monBlock é forte contra impulsos, mas **uma conta de administrador consegue desligar qualquer software do próprio computador**. Para a proteção valer de verdade:
 
-### Passo 1: Instalar o Serviço de Sistema (`monblockd.pkg`)
-
-1. Baixe o instalador `monblockd.pkg` da [Release](https://github.com/mat-dgruber/monBlock/releases).
-2. Dê um duplo-clique no arquivo `.pkg` e siga as instruções do instalador do macOS.
-3. Insira sua senha de Administrador quando solicitado. Isso registrará o serviço em `/Library/LaunchDaemons/com.ccat.monblockd.plist`.
-
-### Passo 2: Aprovar o Perfil de Navegadores no macOS
-
-Ao final da instalação do `.pkg`, o instalador descarrega o perfil de gerenciamento de políticas corporativas (`monblock-browsers.mobileconfig`).
-
-1. O instalador abrirá automaticamente os **Ajustes do Sistema** na seção **Geral > Gerenciamento de Dispositivos**.
-2. Clique no perfil baixado **monBlock Browser Policies** e clique em **Instalar...** / **Aprovar**.
-3. Confirme com sua senha de administrador.
-   _(Isso tranca os navegadores Chromium contra modo anônimo e DNS-over-HTTPS burlável)._
-
-### Passo 3: Instalar o Aplicativo Desktop (`monBlock.app`)
-
-1. Baixe e extraia o arquivo `monBlock-app.zip`.
-2. Arraste `monBlock.app` para a sua pasta `/Applications`.
-3. Abra o **monBlock**.
-
-### Passo 4: Conceder Permissão de Automação (Apple Events)
-
-Na primeira execução, o macOS exibirá uma caixa de diálogo solicitando permissão para o monBlock controlar seus navegadores.
-
-- Clique em **Permitir** (ou acesse _Ajustes do Sistema > Privacidade e Segurança > Automação_ e garanta que o monBlock tenha permissão para Safari, Chrome, Brave, etc.).
-- Essa permissão permite ao Watcher ler os títulos das abas ativas e redirecionar imediatamente palavras-chave indesejadas.
-
-### Passo 5: Assistente de Pareamento com o Ajudante
-
-No primeiro início, o assistente (Wizard) guiará o pareamento:
-
-1. Conecte-se com seu parceiro de prestação de contas através do bot do Telegram.
-2. Seu ajudante receberá a custódia exclusiva dos códigos de emergência.
-3. Uma vez concluído, o sistema entra em modo de proteção permanente.
+- [ ] **Use uma conta padrão (sem administrador) no dia a dia.** Crie ou mantenha uma conta administradora separada e entregue a senha dela ao Ajudante. Sem isso, quem é administrador pode parar o serviço e editar o hosts.
+- [ ] **Escolha o Ajudante:** alguém de confiança, com Telegram, disposto a responder pedidos.
+- [ ] **Feche os navegadores antes de instalar.** Dia e Firefox só aplicam a política nova depois de reiniciar.
+- [ ] **Tenha 10 minutos** para o primeiro uso: criar o bot do Telegram e parear o Ajudante.
 
 ---
 
-## 🏛️ Arquitetura Split Privilegiada
+## 🪟 Instalação no Windows
 
-O monBlock adota a arquitetura **Split Privilegiada (ADR-0001 & ADR-0007)**: o aplicativo visual não possui privilégios de superusuário e atua exclusivamente como cliente de apresentação. Toda a lógica crítica de segurança, integridade de regras e bloqueio reside no daemon root.
+### Requisitos
 
-```mermaid
-flowchart TD
-    subgraph UserSpace["Espaço do Usuário (Desprivilegiado)"]
-        UI["monBlock.app (Electron)"]
-        Tray["Menu na Tray (macOS)"]
-        UI -->|IPC Socket UNIX| Sock["/var/run/monblock/monblockd.sock"]
-        Tray -.-> UI
-    end
+- Windows 10 22H2 (build 19045) ou Windows 11, 64 bits.
+- Permissão de administrador **só durante a instalação** (UAC).
+- Navegadores com política aplicada: Chrome, Edge, Brave, Chromium, Vivaldi, Dia, Arc e Firefox.
 
-    subgraph RootSpace["Espaço do Sistema (Root / LaunchDaemon)"]
-        Daemon["monblockd (Node 22 SEA Universal)"]
-        Sock --> Daemon
-        Clock["Relógio Confiável Assimétrico<br/>(Ancorado em HTTP Date do Telegram)"]
-        Store["Tripla Persistência Redundante<br/>(Self-Healing 2 de 3 + HMAC-SHA256)"]
-        Server["Servidor HTTP Local<br/>(127.0.0.1:49152/blocked)"]
+### Passo a passo
 
-        Daemon --> Clock
-        Daemon --> Store
-        Daemon --> Server
-    end
+1. **Baixe** `monBlock-Setup-0.12.0.exe` na [página da release](https://github.com/mat-dgruber/monBlock/releases/tag/v0.12.0).
+2. **Confira o SHA-256** no PowerShell (o valor esperado está na página da release e no arquivo `.sha256`):
+   ```powershell
+   (Get-FileHash .\monBlock-Setup-0.12.0.exe -Algorithm SHA256).Hash
+   ```
+3. **Feche os navegadores.**
+4. **Execute o instalador.** O SmartScreen avisa porque o arquivo não é assinado: clique em **Mais informações** e depois em **Executar assim mesmo**. Aceite o UAC.
+5. Ao terminar, o app abre minimizado na **bandeja** (perto do relógio). Continue em [Primeiros passos no app](#-primeiros-passos-no-app).
 
-    subgraph DefenseLayers["Defesa em Profundidade (3 Camadas)"]
-        L1["1. DNS Sinkhole (/etc/hosts + uchg)"]
-        L2["2. Enterprise Policies (.mobileconfig + Plists)"]
-        L3["3. Watcher Universal (Apple Events / abas ativas)"]
+Se o serviço de proteção não instalar, o instalador mostra o erro e termina com código 3. Rode-o de novo; se repetir, veja [Resolução de problemas](#-resolução-de-problemas).
 
-        Daemon --> L1
-        Daemon --> L2
-        Daemon --> L3
-    end
+### O que o instalador configura sozinho
 
-    subgraph External["Comunicação Externa"]
-        Telegram["Bot do Telegram do Ajudante<br/>(Aprovação Remota + Custódia de Códigos)"]
-        Daemon <==>|HTTPS / TLS| Telegram
-    end
-```
+| Item | Onde | Para quê |
+| :-- | :-- | :-- |
+| Serviço `monblockd` (SYSTEM) | `C:\Program Files\monBlock` | Aplica e vigia o bloqueio; inicia com o Windows e reinicia se cair |
+| Pasta de dados | `C:\ProgramData\monBlock` | Estado cifrado, logs e backup do hosts. Só SYSTEM e Administradores acessam; se uma pasta com dono estranho já existir, ela vai para quarentena |
+| Hosts | `C:\Windows\System32\drivers\etc\hosts` | Camada 1: domínios das categorias apontam para `0.0.0.0` |
+| Políticas dos navegadores | `HKLM\SOFTWARE\Policies\...` | Camada 2: lista de bloqueio, anônimo desligado, DNS família da Cloudflare (com a categoria Adulto) |
+| Tarefa `\monBlock\App` | Agendador de Tarefas | Abre o app no logon e o reabre a cada 5 min se for fechado (a Camada 3 roda no app) |
+| Atalhos | Menu Iniciar e Inicializar | Abrir o app |
 
-### Componentes Chave da Arquitetura
-
-- **IPC Seguro:** Comunicação local via UNIX Domain Socket (`/var/run/monblock/monblockd.sock`) com permissões estritas `root:monblock 0750` e protocolo NDJSON até 64 KiB estruturado conforme _RFC 9457 Problem Details_.
-- **Relógio Confiável Assimétrico (RN-DAEMON-08):** O daemon rejeita retrocessos ou avanços artificiais do relógio do sistema macOS. A hora de referência é sincronizada com o cabeçalho criptográfico `Date` das requisições ao Telegram.
-- **Tombstone de Pareamento (RN-DAEMON-07):** Impede que o usuário reinicie o app como "não pareado" simplesmente apagando os arquivos de banco em sua pasta pessoal.
-- **Fail-Closed:** Se o daemon for encerrado ou corrompido, as regras de `/etc/hosts` e as políticas de navegadores continuam ativas no sistema operacional.
+Não há entrada em "Aplicativos instalados": a remoção só acontece pela [desinstalação autorizada](#-desinstalação).
 
 ---
 
-## 🛡️ Defesa em Profundidade (3 Camadas)
+## 🍎 Instalação no macOS
 
-Para garantir que nenhum site nocivo seja acessado via navegadores alternativos, conexões HTTPS ou abas anônimas, o monBlock aplica três camadas independentes de contenção:
+### Requisitos
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ Camada 1: DNS Sinkhole Local (/etc/hosts)                      │
-│ ➜ Resolve domínios para 127.0.0.1:49152                         │
-│ ➜ Permissão 0644 (legível pelo mDNSResponder) + trava uchg      │
-└────────────────┬────────────────────────────────────────────────┘
-                 ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Camada 2: Políticas Corporativas de Navegadores                 │
-│ ➜ URLBlocklist / URLAllowlist forçadas no Chromium e Firefox   │
-│ ➜ IncognitoModeAvailability: 1 (Janela Anônima desativada)     │
-│ ➜ Bloqueio de DNS-over-HTTPS (DoH)                              │
-└────────────────┬────────────────────────────────────────────────┘
-                 ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Camada 3: Watcher Universal em Tempo Real                      │
-│ ➜ Monitora título e URL da aba ativa a cada intervalo          │
-│ ➜ Varredura de palavras-chave Unicode com proteção Scunthorpe   │
-│ ➜ Redirecionamento instantâneo para a página de conscientização │
-└─────────────────────────────────────────────────────────────────┘
-```
+- macOS 13 (Ventura) ou mais novo; Apple Silicon ou Intel (binário universal).
+- Senha de administrador durante a instalação.
 
-### 1. Camada de Rede: DNS Sinkhole Local (`/etc/hosts`)
+### De onde vêm os pacotes
 
-- Os domínios das categorias ativas são direcionados para `127.0.0.1`, onde o servidor embutido do daemon exibe a página educativa `docs/design/blocked-page.html`.
-- O arquivo `/etc/hosts` é mantido com permissões `0644` e protegido pelo watchdog contra alterações externas.
+Ainda não há release para macOS. Use uma destas opções:
 
-### 2. Camada Corporativa: Perfis e Políticas de Navegador
+- **Artefatos do CI:** na aba [Actions](https://github.com/mat-dgruber/monBlock/actions), abra a última execução verde da `main` e baixe `monblockd-pkg` (o serviço) e `monBlock-app` (o app).
+- **Compilar:** veja o [Guia do desenvolvedor](#-guia-do-desenvolvedor) (`npm run build:pkg` e `npm run build:app`).
 
-- Instalação via perfil `.mobileconfig` gerenciado em `/Library/Managed Preferences/`.
-- Configura `URLBlocklist` e `URLAllowlist` no Google Chrome, Brave, Microsoft Edge, Opera e Firefox.
-- **Desativação Total de Janelas Privadas:** Garante que o usuário não escape da filtragem utilizando abas anônimas.
+### Passo a passo
 
-### 3. Camada Comportamental: Watcher Universal em Tempo Real
+1. **Instale o serviço:** dê dois cliques em `monblockd.pkg` e siga o instalador (pede a senha de administrador). Ele registra `/Library/LaunchDaemons/com.ccat.monblockd.plist`.
+2. **Aprove o perfil dos navegadores:** o instalador abre **Ajustes do Sistema > Geral > Gerenciamento de Dispositivos**. Abra o perfil **monBlock Browser Policies**, clique em **Instalar** e confirme. Esse passo é manual no macOS; sem ele, a Camada 2 não vale. Enquanto o perfil não estiver aprovado, a barra de menus mostra `!`.
+3. **Instale o app:** mova `monBlock.app` para `/Applications` e abra.
+4. **Permita a Automação:** na primeira execução o macOS pergunta se o monBlock pode controlar os navegadores. Clique em **Permitir**. Isso habilita a Camada 3 (leitura da aba ativa e redirecionamento).
+5. Continue em [Primeiros passos no app](#-primeiros-passos-no-app).
 
-- Monitora a aba em foco via integração segura de Apple Events (AppleScript).
-- **Prevenção Geral de Falsos Positivos (RN-WEB-07):** Algoritmo inteligente baseado no Scunthorpe problem. Utiliza regex com fronteiras de palavra Unicode `(?<![\p{L}\p{N}])termo(?![\p{L}\p{N}])`, decodificação segura de URLs acentuadas e listas de exceção cotidianas (evitando bloqueios indevidos em buscas como _"seg a sex"_, _"titulares"_, etc.).
+No macOS, a Camada 3 vale para o usuário que está na tela (console).
 
 ---
 
-## 🤝 Catraca Unidirecional & Ajudante (Telegram)
+## 🐧 Linux (experimental)
 
-O pilar de prestação de contas do monBlock transforma a autodisciplina individual em um compromisso assistido:
-
-- **Modo Catraca (Append-Only):**
-  - Adicionar novas palavras-chave ou categorias: **Permitido a qualquer momento**.
-  - Remover bloqueios ou diminuir restrições: **Requer token do Ajudante ou Cooldown anti-impulso de 72 horas**.
-- **Aprovação Delegada via Telegram:**
-  - O aplicativo se comunica de forma autenticada com o bot do Telegram configurado.
-  - Ao solicitar um desbloqueio temporário (ex: para estudo ou pesquisa), uma notificação com o motivo e recurso de **Raio-X com Blur** (`has_spoiler: true`) é enviada ao ajudante.
-  - O ajudante pode autorizar remotamente com um clique ou emitir um token HMAC descartável.
-- **Códigos de Emergência Criptográficos:**
-  - Gerados com chave forte e armazenados sob hash `Argon2id`.
-  - A lista física dos códigos de emergência é exibida **uma única vez** diretamente na tela do ajudante durante o pareamento.
-
----
-
-## 📂 Catálogo de 11 Categorias
-
-O monBlock inclui um catálogo estruturado em 11 categorias de navegação. As listas ficam em `src/domain/lists/*.txt` (a ordem é a prioridade; atribuição das fontes em [`NOTICE`](NOTICE)). Perfil dos navegadores: 900 primeiros do `adult`; `/etc/hosts`: até 25 mil domínios; vigia: lista completa.
-
-|       ID        | Categoria                               |       Padrão        | Descrição & Alvo | Domínios | Palavras-chave |
-| :-------------: | :-------------------------------------- | :-----------------: | :--- | ---: | ---: |
-|     `adult`     | **Conteúdo Adulto & Pornografia**       | 🔒 **Sempre Ativa** | Trancada pela catraca na primeira inicialização. Impossível desmarcar sem autorização. | 6.452 | 290 |
-|   `gambling`    | **Apostas & Cassinos (Bets)**           |      Opcional       | Plataformas de apostas esportivas, roletas, slots e cassinos online.                   | 408 | 113 |
-|     `games`     | **Jogos Online**                        |      Opcional       | Portais de jogos casuais e streams recreativas contínuas.                              | 184 | 27 |
-|     `proxy`     | **Proxies, VPNs & Bypass**              |      Opcional       | Serviços de web proxy e túneis projetados para contornar bloqueadores.                 | 116 | 26 |
-|    `dating`     | **Sites de Relacionamento**             |      Opcional       | Aplicativos e páginas de encontros casuais.                                            | 82 | 27 |
-|    `social`     | **Redes Sociais**                       |      Opcional       | Feeds infinitos e algoritmos de retenção compulsiva (Instagram, TikTok, X, etc.).      | 105 | 0 |
-|     `video`     | **Streaming & Vídeos**                  |      Opcional       | Plataformas de streaming de consumo passivo prolongado.                                | 103 | 0 |
-|    `forums`     | **Fóruns & Comunidades Mistas**         |      Opcional       | Fóruns anônimos e plataformas de agregação de conteúdo não moderado.                   | 60 | 0 |
-|   `shopping`    | **Compras por Impulso**                 |      Opcional       | Marketplaces com gatilhos de compra por dopamina.                                      | 238 | 6 |
-|     `news`      | **Notícias & Portais Sensacionalistas** |      Opcional       | Tabloides e sites focados em clickbait / doomscrolling.                                | 224 | 4 |
-| `search_unsafe` | **Buscadores sem SafeSearch**           |      Opcional       | Motores de busca que desativam filtragem familiar por padrão.                          | 25 | 0 |
----
-
-## 🎨 Design System & Interface
-
-O monBlock implementa o **Design System Oficial CCAT**, com interface desktop e tela de bloqueio com rigor visual anti-distração:
-
-- **Tokens e Cores:** Paleta sem ruído visual, contraste validado pelas diretrizes **WCAG 2.2 AAA** e escala APCA.
-- **5 Temas:**
-  1. `Capycro (Marfim)` — padrão, verde-azulado e terracota sobre marfim.
-  2. `Capycro escuro` — a marca à noite: carvão quente, verde-azulado mineral, terracota e detalhes marrons (contraste AA/AAA).
-  3. `Escuro` — slate de alta ergonomia noturna.
-  4. `Claro` — visual limpo e diurno.
-  5. `Alto Contraste` — máxima legibilidade (AAA). Zero roxo em todos.
-- **Página de bloqueio:** logo da CCAT, respiração guiada automática (com pausa e `prefers-reduced-motion`), dados reais do bloqueio e pedido de liberação ao Ajudante (15 min, 1 hora ou permanente, via Telegram) que só confirma o que o servidor confirma. Segue o tema do sistema.
-- **Micro-UX Calma:** Animações discretas, indicador de status na barra de menus (tray) e respeito estrito a `prefers-reduced-motion` e `prefers-reduced-transparency`.
-
----
-
-## 🛠️ Guia do Desenvolvedor (Compilação & Testes)
-
-Se você deseja contribuir ou compilar o monBlock diretamente do código-fonte:
-
-### Pré-requisitos
-
-- macOS 13+ com Xcode Command Line Tools (`xcode-select --install`)
-- Node.js 22 LTS instalado (preferencialmente universal via instalador oficial do nodejs.org)
-- npm 10+
-
-### Instalação de Dependências
+Há código e um pacote `.deb` (Debian/Ubuntu, amd64) com o daemon como serviço systemd (`ADR-0014`), mas **sem release nem teste real**. Para experimentar:
 
 ```bash
-git clone https://github.com/mat-dgruber/monBlock.git
-cd monBlock
-npm ci
+npm ci && npm run build
+sh scripts/build-linux-pkg.sh   # gera build/monblockd.deb
+sudo apt install ./build/monblockd.deb
 ```
 
-### Comandos de Desenvolvimento
-
-```bash
-# Executa checagem de tipos TypeScript
-npm run typecheck
-
-# Executa suíte de testes unitários e de integração (Vitest)
-npm test
-
-# Executa testes rápidos de domínio e enforcers
-npm run test:unit
-
-# Inicia a interface Electron em modo de desenvolvimento
-npm run electron
-```
-
-### Compilação dos Binários e Pacotes de Produção
-
-O projeto possui scripts determinísticos para empacotar todos os componentes:
-
-```bash
-# 1. Compila o daemon root como Single Executable Application (Node SEA Universal)
-#    Gera: build/daemon/monblockd (fatias arm64 + x86_64)
-npm run build:daemon
-
-# 2. Compila e empacota o instalador de sistema do daemon (.pkg)
-#    Gera: build/monblockd.pkg
-npm run build:pkg
-
-# 3. Compila o aplicativo Electron completo com o .pkg embutido em Resources
-#    Gera: build/monBlock.app
-npm run build:app
-```
-
-> [!TIP]
-> **Assinatura de Código:** Para compilar com assinatura de desenvolvedor da Apple (Developer ID), defina as variáveis de ambiente antes de rodar os scripts:
->
-> ```bash
-> export MONBLOCK_CODESIGN_ID="Developer ID Application: Seu Nome (TEAMID)"
-> export MONBLOCK_INSTALLER_ID="Developer ID Installer: Seu Nome (TEAMID)"
-> ```
->
-> Sem essas variáveis, os scripts aplicam automaticamente assinatura ad-hoc local (`-`).
+O app (interface) não tem pacote Linux, e "reinstalar serviço" no app não se aplica.
 
 ---
 
-## 🔓 Desinstalação Autorizada
+## 🚀 Primeiros passos no app
 
-Por design, o monBlock não pode ser desinstalado simplesmente arrastando o ícone para o Lixo. Isso é uma salvaguarda intencional para evitar desinstalações em momentos de fraqueza.
+Abra o app pela bandeja (Windows) ou pela barra de menus (macOS). Na primeira vez aparece o assistente **Primeiros passos**, em 4 etapas.
 
-### Fluxo Recomendado (Via Aplicativo)
+### 1. Propósito
 
-1. Abra o **monBlock** e acesse as **Configurações > Desinstalação**.
-2. Solicite o token de desinstalação permanente ao seu **Ajudante no Telegram** (ou aguarde a expiração do Cooldown de 72 horas).
-3. Insira o token recebido e confirme. O aplicativo emitirá o comando `UNINSTALL_AUTHORIZED` para o daemon root.
-4. O daemon restaurará o `/etc/hosts`, removerá os perfis de navegadores e executará `/Library/PrivilegedHelperTools/com.ccat.monblockd/uninstall.sh`, limpando completamente todos os arquivos do sistema.
+Explica a catraca: **adicionar bloqueios é livre**; **remover exige o Ajudante**, um código de emergência ou a espera de 72 h.
 
-### Desinstalação Administrativa de Emergência (Manual via Terminal)
+### 2. Primeira proteção
 
-Se o usuário tiver acesso de administrador do macOS (`sudo`), o script de desinstalação pode ser invocado diretamente pelo Terminal:
+A categoria **Conteúdo Adulto** já vem ativa e não pode ser desligada sem o Ajudante. Ative outras se quiser (Apostas, Proxies e VPNs, etc.). Dá para acrescentar mais depois.
+
+### 3. Conectar o Ajudante pelo Telegram
+
+O monBlock usa **um bot do Telegram seu**, criado em 1 minuto:
+
+1. No Telegram, abra o **@BotFather** e envie `/newbot`.
+2. Escolha um nome e um usuário para o bot (terminando em `bot`).
+3. Copie o **token** que o BotFather enviar, cole no campo **Token do bot** e clique em **Conectar bot**.
+4. Digite o nome do Ajudante e clique em **Gerar link de convite**.
+5. Envie o link ao Ajudante (WhatsApp, e-mail, etc.). Ao abrir o link no Telegram, o Ajudante fica vinculado sozinho.
+   - Alternativa: o Ajudante envia `/start` ao bot, vê o Chat ID e você usa **Prefiro informar o Chat ID**.
+6. O bot pede ao Ajudante uma **senha mestra**, definida no próprio chat com `/senha <senha>`. **Você não vê essa senha**, e o bot tenta apagar a mensagem logo depois. Ela precisa ter de 8 caracteres a 128 bytes, com maiúscula, minúscula, número e símbolo (`!@#$%&*`), sem sequências óbvias nem o nome do Ajudante.
+
+O token do bot fica cifrado no serviço e nunca aparece de novo no app.
+
+### 4. Chaves de emergência
+
+Ao concluir o pareamento, o bot envia ao Ajudante **5 códigos de emergência** (`REC-…`). Eles **não** ficam neste computador. Cada um é de uso único e libera um site por 1 hora, mesmo sem internet. Confirme que entendeu e clique em **Concluir**.
+
+---
+
+## 🧭 Uso no dia a dia
+
+### Telas do app
+
+| Tela | O que faz |
+| :-- | :-- |
+| **Primeiros passos** | O assistente acima; pode ser reaberto pelo menu |
+| **Categorias** | Ativa categorias prontas. Ativar é na hora; desativar pede o Ajudante |
+| **Sites e palavras** | Bloqueia domínios (ex.: `cassino.com`) e palavras-chave (ex.: `tigrinho`). Tem um teste de endereço para ver se algo seria bloqueado |
+| **Ajudante e recuperação** | Estado do pareamento, código de emergência e espera de 72 h |
+
+Há 5 temas (Capycro marfim, Capycro escuro, Escuro, Claro e Alto contraste) no seletor do topo.
+
+### Menu da bandeja / barra de menus
+
+- **Bloquear site ou palavra-chave…**
+- **Solicitar desbloqueio ao Ajudante…**
+- **Inserir código de liberação…**
+- **Abrir painel principal**
+- **Sair do monBlock (a proteção continua ativa)**: fecha só a interface; o serviço segue bloqueando.
+
+O cabeçalho do menu mostra o estado: *Proteção ativa*, *Pausa temporária (mm:ss)*, *Espera de 72h (hh:mm:ss)* ou *Proteção não verificada* (o app não fala com o serviço). No Windows, se o vigia de abas parar, aparece **Camada 3 desligada** (sites e políticas seguem bloqueados).
+
+### Quando um site é bloqueado
+
+- **Camada 1 ou 2:** o navegador não abre o site ou mostra a página de bloqueio do monBlock.
+- **Camada 3:** a aba é trocada pela página de bloqueio (na mesma aba no Chrome, Edge e Brave no Windows; em aba nova nos demais).
+
+A página de bloqueio tem uma respiração guiada e o botão para **pedir liberação ao Ajudante**.
+
+---
+
+## 🤝 Guia do Ajudante (Telegram)
+
+> Esta seção é para a pessoa de confiança. Pode enviar o link dela direto.
+
+### O que você recebe
+
+- **Pedidos de desbloqueio**, com o site, o motivo e a regra que bloqueou. Botões: **Liberar 15 min**, **Liberar 1 hora**, **Liberar Permanente** (com confirmação) e **Negar Pedido**.
+- **Alertas:**
+  - arquivos de bloqueio alterados e restaurados;
+  - arquivos de estado alterados por fora;
+  - serviço parado (com o horário e se o computador estava ligado);
+  - início da espera de 72 h para desinstalar sem você, com lembrete a cada 24 h;
+  - desinstalação concluída.
+- **Os 5 códigos de emergência** (`REC-…`), uma única vez no pareamento. Guarde-os fora do celular da pessoa.
+
+### Comandos do bot
+
+| Comando | Efeito |
+| :-- | :-- |
+| `/status` | Estado da proteção, categorias, domínios, palavras e liberações ativas |
+| `/bloquear <site ou palavra>` | Acrescenta um bloqueio na hora |
+| `/liberar <site> [15m\|60m]` | Libera um site temporariamente (padrão 15 min) |
+| `/revogar <site>` | Cancela uma liberação ativa |
+| `/ajuda` | Lista os comandos |
+| `/senha <senha>` | Só no pareamento: define a senha mestra |
+
+### Boas práticas
+
+- Sua **senha mestra** autoriza afrouxar regras e desinstalar. Não a compartilhe.
+- Se você também guarda a senha do administrador do computador, a proteção fica muito mais forte.
+- Um alerta de "serviço parado com o computador ligado" ou de "arquivos alterados" merece uma conversa.
+
+---
+
+## 🔓 Como pedir um desbloqueio
+
+Do mais comum ao último recurso:
+
+1. **Pedido ao Ajudante (com internet).** Na página de bloqueio ou em **Solicitar desbloqueio ao Ajudante…**, escreva o motivo e escolha 15 min ou 1 hora. O Ajudante decide pelo Telegram e a liberação vale na hora.
+2. **Código de liberação offline** (`UNLOCK-15M-…`, `UNLOCK-60M-…`, `UNLOCK-PERMANENT-…`). O serviço já valida esses códigos (cada um vale uma vez, para o site do pedido), mas **nesta versão o app ainda não gera o desafio** que o Ajudante precisa para criá-los. Sem internet, use o código de emergência.
+3. **Código de emergência (`REC-…`).** Peça um ao Ajudante. Em **Ajudante e recuperação > Usar um código de recuperação**, informe o site e o código: libera aquele site por 1 hora, uma vez.
+4. **Espera de emergência de 72 horas.** Em **Ajudante e recuperação**, inicie a espera. Nada é liberado na hora, e o Ajudante é avisado. Ao fim das 72 h, a desinstalação fica liberada sem a senha do Ajudante.
+
+O menu **Inserir código de liberação…** abre a tela **Ajudante e recuperação**.
+
+Liberações nunca valem para "tudo": sempre para um site específico e por tempo limitado (exceto a permanente, que exige confirmação do Ajudante). Ao colocar o computador para dormir, as liberações temporárias são revogadas.
+
+---
+
+## 📂 Categorias
+
+As listas ficam em `src/domain/lists/*.txt` (a ordem é a prioridade; fontes em [`NOTICE`](NOTICE)). Limites: o perfil dos navegadores leva os 900 primeiros domínios de cada categoria; o hosts, até 25 mil; o vigia de abas, a lista completa.
+
+| ID | Categoria | Padrão | Alvo | Domínios | Palavras |
+| :-: | :-- | :-: | :-- | --: | --: |
+| `adult` | Conteúdo adulto e pornografia | 🔒 Sempre ativa | Inclui DNS família da Cloudflare nos navegadores e SafeSearch do Google | 6.452 | 290 |
+| `gambling` | Apostas e cassinos (bets) | Opcional | Apostas esportivas, roletas, slots | 408 | 113 |
+| `games` | Jogos online | Opcional | Portais de jogos casuais | 184 | 27 |
+| `proxy` | Proxies, VPNs e bypass | Opcional | Ferramentas para contornar bloqueios | 116 | 26 |
+| `dating` | Relacionamento | Opcional | Apps e sites de encontros | 82 | 27 |
+| `social` | Redes sociais | Opcional | Instagram, TikTok, X e afins | 105 | 0 |
+| `video` | Streaming e vídeos | Opcional | Consumo passivo prolongado | 103 | 0 |
+| `forums` | Fóruns e comunidades mistas | Opcional | Fóruns anônimos e agregadores | 60 | 0 |
+| `shopping` | Compras por impulso | Opcional | Marketplaces | 238 | 6 |
+| `news` | Notícias sensacionalistas | Opcional | Clickbait e doomscrolling | 224 | 4 |
+| `search_unsafe` | Buscadores sem SafeSearch | Opcional | Buscadores sem filtro familiar | 25 | 0 |
+
+As palavras-chave casam só como **palavra inteira**, com exceções para contextos comuns (ex.: "seg a sex", "food porn"), para evitar falso positivo.
+
+---
+
+## 🧱 O que o monBlock protege (e o que não protege)
+
+**Protege contra:**
+
+- fechar o app, matar o processo ou apagar a pasta do usuário;
+- editar o hosts ou as políticas (o serviço restaura em até 1 minuto e avisa o Ajudante);
+- mudar o relógio para vencer uma liberação ou a espera de 72 h;
+- abas anônimas, DNS-over-HTTPS próprio do navegador e sites adultos fora das listas (DNS família);
+- um processo comum se passando pelo serviço no Windows (canal cifrado e autenticado entre app e serviço).
+
+**Não protege contra:**
+
+- **uma conta de administrador** decidida a desligar tudo (veja o [checklist](#-antes-de-instalar-checklist));
+- navegadores fora da lista (portáteis, Tor, Opera): o hosts e o DNS família ainda valem para os que usam o DNS do sistema; o Tor não usa;
+- outro dispositivo (celular, outro computador) ou VPN do sistema configurada por um administrador.
+
+---
+
+## 🔄 Atualização
+
+- **Windows:** baixe o instalador novo e execute por cima (UAC). Regras, pareamento e códigos são mantidos.
+- **macOS:** instale o `monblockd.pkg` novo por cima e substitua o `monBlock.app`.
+- O app verifica atualizações publicadas e confere o SHA-256 do download. Pré-releases não são oferecidas pelo atualizador.
+
+---
+
+## 🗑️ Desinstalação
+
+A remoção é deliberadamente difícil: arrastar para o Lixo ou procurar em "Aplicativos instalados" não funciona.
+
+### Fluxo autorizado
+
+O serviço só se remove com o comando `UNINSTALL_AUTHORIZED`, aceito com uma destas provas:
+
+- a senha mestra do Ajudante;
+- um código `UNLOCK-PERMANENT-…` do Ajudante;
+- a espera de 72 horas concluída.
+
+Ao aceitar, o serviço:
+
+- tira do hosts só o bloco do monBlock (o que você acrescentou fica);
+- remove as políticas dos navegadores;
+- avisa o Ajudante;
+- dispara o desinstalador: no Windows, uma tarefa SYSTEM; no macOS, o `uninstall.sh`.
+
+Se algo falhar no meio, a proteção é reaplicada e a desinstalação pode ser tentada de novo. No Windows, se o computador desligar no meio, ela continua no próximo boot.
+
+> [!WARNING]
+> **Nesta versão o botão "Desinstalação autorizada" do app ainda está desligado.** Até ele ser ligado, a remoção é feita por um **administrador** com os comandos abaixo. Por isso a senha do administrador deve ficar com o Ajudante.
+
+### Remoção por um administrador
+
+**Windows** (PowerShell como administrador):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\monBlock\uninstall.ps1"
+```
+
+O log fica em `C:\ProgramData\monBlock-uninstall.log`.
+
+**macOS:**
 
 ```bash
 sudo sh /Library/PrivilegedHelperTools/com.ccat.monblockd/uninstall.sh
@@ -343,43 +345,180 @@ sudo sh /Library/PrivilegedHelperTools/com.ccat.monblockd/uninstall.sh
 
 ---
 
-## ❓ Resolução de Problemas (FAQ)
+## 🩺 Resolução de problemas
 
-### 1. O site bloqueado continua abrindo no Chrome / Brave.
+### O app mostra "Proteção não verificada" (ou `?` na barra de menus)
 
-- Certifique-se de que o **Perfil de Navegadores** foi devidamente aprovado:
-  Abra **Ajustes do Sistema > Geral > Gerenciamento de Dispositivos** e confirme se o perfil `monBlock Browser Policies` está listado como instalado.
-- Se o navegador já estava aberto durante a instalação, feche-o completamente (`Cmd+Q`) e abra-o novamente para que ele recarregue as políticas gerenciadas.
+O app não está conseguindo falar com o serviço.
 
-### 2. Palavras-chave indesejadas não fecham a aba imediatamente.
-
-- Verifique a permissão de **Automação (Apple Events)**:
-  Acesse **Ajustes do Sistema > Privacidade e Segurança > Automação** e confirme se o `monBlock` tem permissão para emitir eventos para os navegadores em uso.
-
-### 3. O aplicativo exibe "Proteção não verificada" ou o ícone da Tray mostra `?`.
-
-- Isso indica que o app Electron não conseguiu se conectar ao socket do daemon root (`/var/run/monblock/monblockd.sock`).
-- Abra o app e clique no botão **"Reinstalar serviço"** para reconfigurar o LaunchDaemon, ou execute no terminal:
+- **Windows:** confira o serviço:
+  ```powershell
+  Get-Service monblockd
+  ```
+  Se não estiver `Running`, use **Reinstalar serviço** no app (pede UAC) ou rode o instalador de novo. Os logs ficam em `C:\ProgramData\monBlock\logs` (só administradores leem).
+- **macOS:** reinicie o serviço:
   ```bash
   sudo launchctl kickstart -k system/com.ccat.monblockd
   ```
+  Ou use **Reinstalar serviço** no app (abre o `.pkg` embutido).
+
+### Um site bloqueado ainda abre no navegador
+
+- Feche o navegador por completo e abra de novo; **Dia e Firefox só leem a política nova depois de reiniciar**.
+- **Windows:** abra `chrome://policy` (ou `edge://policy`, `brave://policy`) e confira se `URLBlocklist` aparece.
+- **macOS:** confira se o perfil **monBlock Browser Policies** está em **Ajustes do Sistema > Geral > Gerenciamento de Dispositivos**.
+- Subdomínios (`de.site.com`) são cobertos pela política e pelo vigia, não pelo hosts.
+
+### Palavras-chave não trocam a aba
+
+- **Windows:** o app precisa estar aberto (a tarefa `\monBlock\App` o reabre em até 5 min). Se a bandeja mostrar **Camada 3 desligada**, o Windows bloqueou o PowerShell que o monBlock usa (AppLocker ou modo restrito). O app tenta de novo depois de 5, 15 e 60 minutos.
+- **macOS:** confira **Ajustes do Sistema > Privacidade e Segurança > Automação** e permita o monBlock para cada navegador.
+
+### O SmartScreen bloqueou o instalador
+
+O instalador ainda não é assinado. Confira o SHA-256 e use **Mais informações > Executar assim mesmo**.
+
+### O Windows demora para desligar ou fazer logoff
+
+A partir da 0.12.0, o app sai sozinho no fim da sessão. Se acontecer, atualize.
 
 ---
 
-## 📜 Governança & ADRs
+## 🔒 Privacidade
 
-O desenvolvimento deste repositório é governado por Registros de Decisões de Arquitetura (**ADRs**) canônicos mantidos no diretório [`docs/adrs/`](docs/adrs/README.md):
+- O vigia de abas lê o título e a URL da aba ativa **só em memória**; nada disso vai para log ou para fora do computador.
+- O Ajudante recebe o site, o motivo que você escreveu e a regra que bloqueou, só quando você pede um desbloqueio, além dos alertas descritos acima.
+- O token do bot e as credenciais ficam cifrados (AES-256-GCM) na pasta do serviço. O app mostra o chat do Ajudante mascarado.
+- Documentos: [Política de privacidade](docs/legal/privacy-policy.md) · [Termos de uso](docs/legal/terms-of-use.md).
 
-- [ADR-0001](docs/adrs/0001-arquitetura-split-privilegiada-daemon-monblockd.md): Arquitetura Split Privilegiada (UI Electron Desprivilegiada e Daemon Root).
-- [ADR-0002](docs/adrs/0002-bloqueio-web-em-3-camadas-hosts-policies-watcher.md): Defesa em Profundidade para Bloqueio Web em 3 Camadas.
-- [ADR-0003](docs/adrs/0003-catraca-unidirecional-append-only-e-aprovacao-ajudante.md): Catraca Unidirecional Append-Only e Aprovação pelo Ajudante.
-- [ADR-0004](docs/adrs/0004-pareamento-duravel-tripla-persistencia-e-recuperacao-3-niveis.md): Pareamento Durável em Tripla Persistência e Recuperação em 3 Níveis.
-- [ADR-0005](docs/adrs/0005-pareamento-telegram-custodia-exclusiva-codigos-emergencia.md): Pareamento Delegado via Telegram com Custódia Exclusiva de Códigos.
-- [ADR-0006](docs/adrs/0006-chave-por-instalacao-e-cofres-cifrados-aes-gcm.md): Chave Aleatória por Instalação e Cofres Cifrados com AES-256-GCM.
-- [ADR-0007](docs/adrs/0007-daemon-root-pkg-ipc-relogio-confiavel.md): Daemon Root Distribuído por `.pkg` (Node SEA), IPC por Socket, Relógio Confiável e Tombstone.
+---
+
+## 🏛️ Como funciona por dentro
+
+O app é só interface e não tem privilégio. O serviço `monblockd` guarda o estado, o relógio confiável e a imposição (`ADR-0001`, `ADR-0007`).
+
+```mermaid
+flowchart TD
+    subgraph Usuario["Usuário (sem privilégio)"]
+        UI["App monBlock (Electron)<br/>Camada 3: vigia de abas"]
+    end
+    subgraph Sistema["Serviço do sistema (SYSTEM no Windows, root no macOS)"]
+        D["monblockd"]
+        S["3 cofres cifrados com HMAC<br/>(cura automática 2 de 3)"]
+        C["Relógio confiável"]
+        B["Página de bloqueio<br/>127.0.0.1:49152"]
+        D --> S
+        D --> C
+        D --> B
+    end
+    UI <-->|"Windows: pipe com canal X25519 + Ed25519 + AES-GCM<br/>macOS: socket UNIX root:monblock 0750"| D
+    D --> L1["Camada 1: hosts"]
+    D --> L2["Camada 2: políticas dos navegadores + DNS família"]
+    D <-->|HTTPS| T["Bot do Telegram do Ajudante"]
+```
+
+| Camada | Como bloqueia | Onde |
+| :-- | :-- | :-- |
+| **1. Hosts** | Domínios (e `www.`) apontam para `0.0.0.0`; conferido e restaurado a cada 60 s | Serviço |
+| **2. Políticas** | `URLBlocklist`, anônimo desligado, DoH travado na Cloudflare for Families com a categoria Adulto | Serviço (registro no Windows, perfil `.mobileconfig` no macOS) |
+| **3. Vigia de abas** | Lê a aba ativa (UI Automation no Windows, Apple Events no macOS) e troca pela página de bloqueio | App |
+
+Outros mecanismos:
+
+- **Catraca (`ADR-0003`):** a entrada é validada e normalizada antes de comparar com o estado; nada é afrouxado sem prova.
+- **Cofres (`ADR-0004`, `ADR-0006`):** se o disco ou o antivírus travar os cofres, o serviço entra em somente-leitura com o último estado bom, sem sobrescrever nada.
+- **Relógio confiável (`ADR-0007`):** ancorado no relógio monotônico e no `Date` do Telegram; mudar o relógio não vence prazos.
+- **Watchdog:** a cada 60 s reaplica as regras, detecta adulteração e inatividade e avisa o Ajudante.
+
+Especificação completa: [`docs/architecture/ARCHITECTURE_SPEC.md`](docs/architecture/ARCHITECTURE_SPEC.md).
+
+---
+
+## 🛠️ Guia do desenvolvedor
+
+### Pré-requisitos
+
+- Node.js 22 ou mais novo e npm 10+.
+- **Windows:** PowerShell 5.1+ e [Inno Setup 6](https://jrsoftware.org/isinfo.php) (para o instalador).
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+
+```bash
+git clone https://github.com/mat-dgruber/monBlock.git
+cd monBlock
+npm ci
+```
+
+### Comandos
+
+| Comando | O que faz |
+| :-- | :-- |
+| `npm run typecheck` | Checagem de tipos (TypeScript) |
+| `npm test` | Suíte completa (Vitest) |
+| `npm run test:unit` | Testes de domínio e enforcers |
+| `npm run test:integration` | Testes do servidor da página de bloqueio |
+| `npm run build` | Compila para `dist/` |
+| `npm run electron` | Compila e abre o app em modo de desenvolvimento |
+| `npm run build:daemon:win` | Windows: daemon como Node SEA |
+| `npm run build:setup:win` | Windows: app + daemon + instalador Inno (`build\windows-setup\monBlock-Setup-<versão>.exe`) |
+| `npm run build:daemon` | macOS: daemon universal (arm64 + x86_64) |
+| `npm run build:pkg` | macOS: `build/monblockd.pkg` |
+| `npm run build:app` | macOS: `build/monBlock.app` com o `.pkg` embutido |
+
+No macOS, para assinar com Developer ID, defina antes do build:
+
+```bash
+export MONBLOCK_CODESIGN_ID="Developer ID Application: Seu Nome (TEAMID)"
+export MONBLOCK_INSTALLER_ID="Developer ID Installer: Seu Nome (TEAMID)"
+```
+
+Sem elas, os scripts usam assinatura ad-hoc.
+
+### Testes de ponta a ponta
+
+- **Windows:** `tests/e2e/windows/run.ps1` instala o pacote como SYSTEM. Cobre:
+  - pasta de dados pré-criada (quarentena);
+  - canal cifrado, impostor no pipe e pipe sequestrado;
+  - desinstalação e conferência do hosts e das políticas.
+- **macOS:** o CI instala o `.pkg` e roda o E2E como root.
+
+O CI (`.github/workflows/ci.yml`) roda os testes Node, o smoke e o E2E do Windows e o E2E do macOS em todo PR.
+
+### Fluxo de contribuição
+
+- Branches a partir de `dev`; PR para `dev`, e de `dev` para `main` nas releases.
+- Commits no padrão Conventional Commits; versões em [SemVer](https://semver.org/lang/pt-BR/) com [`CHANGELOG.md`](CHANGELOG.md).
+- Diretrizes de engenharia para agentes e pessoas: [`AGENTS.md`](AGENTS.md).
+
+---
+
+## 📜 Governança e ADRs
+
+As decisões de arquitetura ficam em [`docs/adrs/`](docs/adrs/README.md):
+
+| ADR | Decisão |
+| :-- | :-- |
+| [0001](docs/adrs/0001-arquitetura-split-privilegiada-daemon-monblockd.md) | App sem privilégio e daemon privilegiado |
+| [0002](docs/adrs/0002-bloqueio-web-em-3-camadas-hosts-policies-watcher.md) | Bloqueio em 3 camadas |
+| [0003](docs/adrs/0003-catraca-unidirecional-append-only-e-aprovacao-ajudante.md) | Catraca e aprovação do Ajudante |
+| [0004](docs/adrs/0004-pareamento-duravel-tripla-persistencia-e-recuperacao-3-niveis.md) | Tripla persistência e recuperação em 3 níveis |
+| [0005](docs/adrs/0005-pareamento-telegram-custodia-exclusiva-codigos-emergencia.md) | Pareamento pelo Telegram e custódia dos códigos |
+| [0006](docs/adrs/0006-chave-por-instalacao-e-cofres-cifrados-aes-gcm.md) | Chave por instalação e cofres AES-256-GCM |
+| [0007](docs/adrs/0007-daemon-root-pkg-ipc-relogio-confiavel.md) | Daemon root, IPC, relógio confiável e tombstone |
+| [0008](docs/adrs/0008-adocao-ddd-pragmatico-use-cases-unit-of-work.md) | DDD pragmático |
+| [0009](docs/adrs/0009-listas-de-categorias-em-dados-versionados-com-camadas-por-prioridade.md) | Listas de categorias versionadas |
+| [0010](docs/adrs/0010-telegram-broker-unico-cofre-do-token.md) | Telegram com broker único e cofre do token |
+| [0011](docs/adrs/0011-resiliencia-sessao-aqua-launchagent-e-comandos-remotos-telegram.md) | Sessão Aqua, LaunchAgent e comandos remotos |
+| [0012](docs/adrs/0012-criterios-senha-forte-e-integridade-sha256-atualizacoes.md) | Senha forte e SHA-256 nas atualizações |
+| [0013](docs/adrs/0013-fundacao-arquitetural-multiplataforma-linux-windows.md) | Base multiplataforma |
+| [0014](docs/adrs/0014-politicas-corporativas-e-imposicao-no-linux.md) | Imposição no Linux |
+| [0015](docs/adrs/0015-politicas-corporativas-e-imposicao-no-windows.md) | Imposição no Windows |
+| [0016](docs/adrs/0016-servico-ipc-e-correcoes-do-suporte-windows.md) | Serviço e IPC no Windows |
+| [0017](docs/adrs/0017-dns-familia-cloudflare-nos-navegadores.md) | DNS família da Cloudflare nos navegadores |
+| [0018](docs/adrs/0018-camada3-windows-url-por-uia-e-mesma-aba.md) | Camada 3 no Windows: URL por UI Automation e mesma aba |
+| [0019](docs/adrs/0019-canal-autenticado-app-daemon.md) | Canal autenticado e cifrado entre app e daemon |
 
 ---
 
 <div align="center">
-  <sub>Construído com foco inegociável em integridade, privacidade e resiliência técnica.</sub>
+  <sub>Construído com foco em integridade, privacidade e resiliência.</sub>
 </div>
