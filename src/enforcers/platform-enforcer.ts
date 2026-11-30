@@ -25,8 +25,10 @@ import {
   HOSTS_FILE_MODE,
   applyAtomicHostsBlock,
   buildManagedHostsContent,
+  removeManagedHostsBlock,
   replaceFileFromTemp,
   rollbackHostsFromBackup,
+  runIsolatedSteps,
 } from './hosts-enforcer.js';
 import {
   LinuxPlatformEnforcer,
@@ -220,7 +222,8 @@ export function defaultCommandExecutor(isRoot: boolean): (cmd: string, args: str
     const isSystemPath = targetPath.startsWith('/etc/') || targetPath.startsWith('/Library/');
     if (!isSystemPath && cmd === 'chflags') return;
     try {
-      await execFileAsync(cmd, args);
+      // Fase 5.7: um comando travado (ex.: `killall` de um processo zumbi) não segura o watchdog.
+      await execFileAsync(cmd, args, { timeout: 30_000 });
     } catch (err) {
       if (isRoot) throw err;
     }
@@ -511,18 +514,13 @@ export class MacOSPlatformEnforcer implements PlatformEnforcer {
    * Restaura o sistema ao estado limpo original (usado exclusivamente em `UNINSTALL_AUTHORIZED`).
    */
   public async restoreSystemCleanState(): Promise<void> {
-    await this.commandExecutor('chflags', ['nouchg', this.hostsPath]);
-    const restored = restoreHostsFromBackup(this.hostsPath);
-    if (!restored && fs.existsSync(this.hostsPath)) {
-      const current = fs.readFileSync(this.hostsPath, 'utf8');
-      const cleaned = current
-        .replace(/# >>> MONBLOCK START >>>[\s\S]*?# <<< MONBLOCK END <<<\n?/g, '')
-        .trimEnd();
-      writeFileAtomically(this.hostsPath, cleaned ? `${cleaned}\n` : '');
-    }
-
-    for (const p of [...this.chromiumPlistPaths, ...(this.firefoxPlistPath ? [this.firefoxPlistPath] : [])]) {
-      fs.rmSync(p, { force: true });
-    }
+    // Fase 5.4/5.5: passos isolados; o hosts perde só o bloco do monBlock.
+    await runIsolatedSteps([
+      ['hosts-flags', () => this.commandExecutor('chflags', ['nouchg', this.hostsPath])],
+      ['hosts', () => removeManagedHostsBlock(this.hostsPath)],
+      ...[...this.chromiumPlistPaths, ...(this.firefoxPlistPath ? [this.firefoxPlistPath] : [])].map(
+        (p): [string, () => void] => [`politica:${path.basename(p)}`, () => fs.rmSync(p, { force: true })]
+      ),
+    ]);
   }
 }

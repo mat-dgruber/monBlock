@@ -35,6 +35,13 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - Windows, Camada 3:
   - o limite de 3 redirecionamentos por minuto conta só abas novas (a troca na mesma aba não abre aba);
   - recusa passageira da mesma aba (a pessoa acabou de digitar) tenta de novo no próximo ciclo, em vez de abrir uma aba no navegador padrão fora da vista.
+- **Confiabilidade e falhas silenciosas (fase 5 do review de 2026-11-29):**
+  - watchdog: falha ao aplicar as regras vira alerta (`apply:<erro>`) em vez de parar o tick; o limite de 1 alerta de drift por hora só conta depois de um envio confirmado; adulteração dos cofres avisa o Ajudante; drift sempre registrado em WARN;
+  - Camada 3: o vigia de abas desligado tenta de novo depois de 5, 15 e 60 min (antes só reabrindo o app); 5 travamentos seguidos do helper geram um aviso; a bandeja mostra "Camada 3 desligada";
+  - desinstalação: o hosts perde só o bloco do monBlock (o que a pessoa acrescentou fica) e o backup nunca guarda o bloco; os passos de limpeza rodam isolados; falha na limpeza ou no agendamento responde erro e volta a proteger; o watchdog não reaplica as regras durante a limpeza; no Windows o desinstalador roda de `%ProgramData%\monBlock-uninstall\`, e sobrevive a uma queda no meio;
+  - instalador do Windows: falha do `install-service.ps1` aparece para a pessoa e o setup sai com código 3 (antes terminava "com sucesso" sem serviço);
+  - macOS e Linux: comandos do sistema com prazo de 30 s; no Linux, como root, a falha é registrada e propagada;
+  - app: todos os canais IPC conferem o remetente; a navegação compara o caminho inteiro com a pasta do app; "reinstalar serviço" funciona no Windows (UAC); logoff e desligamento do Windows não ficam presos pelo app.
 
 ## [0.11.0] - 2026-11-29
 ### Adicionado

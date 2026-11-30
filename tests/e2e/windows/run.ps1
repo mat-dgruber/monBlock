@@ -194,6 +194,8 @@ try { `$r = & '$ps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$c
   Check 'limpo.servico_e_pastas' ($null -ne $gone) "$gone s"
   $null = WaitFor { -not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'Uninstall') } 30
   Check 'limpo.tarefa' (-not ((Native { schtasks /query /tn 'monBlock\Uninstall' }) -match 'monBlock'))
+  # Fase 5.4: o script rodou da copia em %ProgramData%\monBlock-uninstall, apagada no fim.
+  Check 'limpo.pasta_desinstalador' (-not (Test-Path (Join-Path $env:ProgramData 'monBlock-uninstall')))
   Check 'limpo.hosts_hash' ((Get-FileHash $hostsPath -Algorithm SHA256).Hash -eq $hostsHashBefore)
   $policiesAfter = @(PolicySnapshot)
   # So valores (REG_); subchaves vazias que ficam nao contam. Diferenca em qualquer sentido falha.

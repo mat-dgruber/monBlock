@@ -106,7 +106,36 @@ describe('startBrowserWatcherLoop (W5)', () => {
     expect(inspectOnce).not.toHaveBeenCalled();
   });
 
-  it('para de vez quando a fonte fica indisponível (helper em CLM), sem loop', async () => {
+  it('fase 5.3: fonte indisponível espera 5, 15 e 60 min, chama revive e volta a inspecionar', async () => {
+    // Arrange
+    const inspectOnce = vi.fn(async () => ({ blocked: false }));
+    let available = false;
+    const revive = vi.fn();
+    const scheduled: number[] = [];
+    const stop = startBrowserWatcherLoop({
+      watcher: { inspectOnce },
+      fetchState: async () => stateWith([]),
+      onRules: () => {},
+      isAvailable: () => available,
+      revive,
+      onScheduled: (ms) => scheduled.push(ms),
+      log: () => {},
+    });
+
+    // Act: três esperas sem a fonte voltar, depois ela volta
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 15 * 60_000 + 10);
+    const revivesBefore = revive.mock.calls.length;
+    available = true;
+    await vi.advanceTimersByTimeAsync(60 * 60_000 + 10);
+    stop();
+
+    // Assert
+    expect(scheduled.slice(0, 3)).toEqual([5 * 60_000, 15 * 60_000, 60 * 60_000]);
+    expect(revivesBefore).toBe(2);
+    expect(inspectOnce).toHaveBeenCalled();
+  });
+
+  it('não martela a fonte indisponível (helper em CLM), sem loop', async () => {
     // Arrange
     const inspectOnce = vi.fn(async () => ({ blocked: false }));
     let available = true;

@@ -48,12 +48,41 @@ Name: "{commonprograms}\monBlock"; Filename: "{app}\app\monBlock.exe"; AppUserMo
 Name: "{commonstartup}\monBlock"; Filename: "{app}\app\monBlock.exe"; Parameters: "--hidden"; AppUserModelID: "com.ccat.monblock"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
-  Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\install-service.ps1"" -SourceDir ""{app}"""; \
-  StatusMsg: "Instalando o serviço de proteção..."; Flags: runhidden waituntilterminated
-Filename: "{app}\app\monBlock.exe"; Description: "Abrir o monBlock"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; O install-service.ps1 roda no CurStepChanged(ssPostInstall), que confere o codigo de saida (fase 5.6).
+Filename: "{app}\app\monBlock.exe"; Description: "Abrir o monBlock"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ServiceInstalled
 
 [Code]
+var
+  ServiceInstallFailed: Boolean;
+
+function ServiceInstalled(): Boolean;
+begin
+  Result := not ServiceInstallFailed;
+end;
+
+{ Fase 5.6: antes era uma linha do [Run], cujo codigo de saida o Inno ignora; o setup terminava "com
+  sucesso" sem servico (sem protecao). Agora a falha aparece e o setup sai com codigo diferente de zero. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep <> ssPostInstall then exit;
+  WizardForm.StatusLabel.Caption := 'Instalando o serviço de proteção...';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install-service.ps1') + '" -SourceDir "' + ExpandConstant('{app}') + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    ServiceInstallFailed := True;
+    Log(Format('install-service.ps1 falhou (codigo %d)', [ResultCode]));
+    SuppressibleMsgBox('O serviço de proteção do monBlock não foi instalado (código ' + IntToStr(ResultCode) + '). ' +
+      'Sem ele o bloqueio não funciona. Veja %ProgramData%\monBlock\logs e rode o instalador de novo.', mbCriticalError, MB_OK, IDOK);
+  end;
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  if ServiceInstallFailed then Result := 3 else Result := 0;
+end;
 function ServiceExists(): Boolean;
 var
   Code: Integer;

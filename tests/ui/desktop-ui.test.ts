@@ -52,9 +52,16 @@ describe('MOD-04: Processo Principal Electron & Menu da Tray macOS (src/main/mai
     // Arrange & Act & Assert
     expect(validateNavigationUrl('http://127.0.0.1:49152/blocked')).toBe(true);
     expect(validateNavigationUrl('http://127.0.0.1:49152/showcase')).toBe(true);
-    expect(validateNavigationUrl('file:///Users/app/src/renderer/index.html')).toBe(true);
-    expect(validateNavigationUrl('file:///Users/app/docs/design/blocked-page.html')).toBe(true);
-    expect(validateNavigationUrl('file:///opt/monblock/custom.html', '/opt/monblock')).toBe(true);
+    expect(validateNavigationUrl('file:///Users/app/dist/renderer/index.html', '/Users/app/dist', 'darwin')).toBe(true);
+    expect(validateNavigationUrl('file:///opt/monblock/custom.html', '/opt/monblock', 'linux')).toBe(true);
+    // Fase 5.8: o nome do arquivo não basta; o caminho inteiro tem de estar na pasta do app.
+    expect(validateNavigationUrl('file:///Users/outro/renderer/index.html', '/Users/app/dist', 'darwin')).toBe(false);
+    expect(validateNavigationUrl('file:///Users/app/dist-falso/renderer/index.html', '/Users/app/dist', 'darwin')).toBe(false);
+    expect(validateNavigationUrl('file:///Users/app/src/renderer/index.html')).toBe(false); // sem raiz
+    expect(validateNavigationUrl('file:///C:/Program%20Files/monBlock/app/resources/app.asar/dist/renderer/index.html', 'C:\\Program Files\\monBlock\\app\\resources\\app.asar\\dist', 'win32')).toBe(true);
+    expect(validateNavigationUrl('file:///c:/program files/MONBLOCK/app/resources/app.asar/dist/x.html', 'C:\\Program Files\\monBlock\\app\\resources\\app.asar\\dist', 'win32')).toBe(true);
+    expect(validateNavigationUrl('file:///C:/Users/p/renderer/index.html', 'C:\\Program Files\\monBlock\\app\\resources\\app.asar\\dist', 'win32')).toBe(false);
+    expect(validateNavigationUrl('file://servidor/share/renderer/index.html', '/Users/app/dist', 'darwin')).toBe(false);
 
     expect(validateNavigationUrl('file:///etc/passwd')).toBe(false);
     expect(validateNavigationUrl('file:///Users/outro')).toBe(false);
