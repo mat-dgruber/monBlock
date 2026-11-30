@@ -57,11 +57,18 @@ if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner do DATA_DIR falhou' }
 & $icacls $dataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'icacls do DATA_DIR falhou' }
 
-# 4. Backup do hosts original (uma vez), com hash, para a desinstalacao conferir.
+# 4. Backup do hosts original (uma vez), com hash. Fase 5.5: nunca com o bloco do monBlock (DATA_DIR
+#    recriado com o bloco ainda no hosts); a desinstalacao tira so o bloco e usa o backup como ultimo recurso.
 $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $backup = Join-Path $dataDir 'hosts.install.bak'
 if (-not (Test-Path $backup)) {
-  Copy-Item $hosts $backup
+  $hostsText = [IO.File]::ReadAllText($hosts)
+  if ($hostsText.Contains('# >>> MONBLOCK START >>>')) {
+    $clean = [regex]::Replace($hostsText, '(?s)# >>> MONBLOCK START >>>.*?# <<< MONBLOCK END <<<\r?\n?', '').TrimEnd()
+    [IO.File]::WriteAllText($backup, $(if ($clean) { "$clean`r`n" } else { '' }))
+  } else {
+    Copy-Item $hosts $backup
+  }
   (Get-FileHash $backup -Algorithm SHA256).Hash | Set-Content -Encoding ascii "$backup.sha256"
 }
 

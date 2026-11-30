@@ -466,9 +466,9 @@ export async function main(): Promise<void> {
       if (!isRoot || rootDir) return console.error('[monblockd] desinstalação autorizada (modo dev: nada removido).');
       // Windows (W12): tarefa agendada SYSTEM fora da árvore do serviço; o WinSW mataria um filho.
       if (process.platform === 'win32') {
-        if (scheduleWindowsUninstall(path.dirname(process.execPath))) {
-          console.error('[monblockd] desinstalação autorizada: tarefa agendada disparada.');
-        }
+        // Fase 5.4: falha vira exceção, e o daemon responde 500 em vez de 200 sem desinstalador.
+        if (!scheduleWindowsUninstall(path.dirname(process.execPath))) throw new Error('tarefa de desinstalação não agendada');
+        console.error('[monblockd] desinstalação autorizada: tarefa agendada disparada.');
         return;
       }
       // 2 s de folga para a resposta 200 sair pelo socket antes do `bootout` derrubar o daemon.

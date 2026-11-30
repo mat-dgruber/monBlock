@@ -429,6 +429,11 @@ export class MonBlockDaemon {
   /** B3: cofres com falha de E/S na última leitura; nada é gravado enquanto valer. */
   private degraded = false;
   private lastVaultErrorLogMs = -Infinity;
+  /** Fase 5.1: adulteração vista em qualquer leitura (comando ou tick) até o tick avisar o Ajudante. */
+  private pendingTamperAlert = false;
+  /** Fase 5.4: limpeza da desinstalação em curso; o tick não reaplica as regras. */
+  private uninstallPending = false;
+  private lastDriftLog = { key: '', atMs: -Infinity };
   /** B3: rate limit (RN-DAEMON-09) em memória, que continua valendo no somente-leitura. */
   private memAuth = { failures: 0, lockedUntilMs: 0 };
   private readonly telegramClient?: TelegramPartnerClient;
@@ -582,14 +587,15 @@ export class MonBlockDaemon {
   }
 
   private async runTick(): Promise<{ drift: string[] }> {
+    if (this.uninstallPending) return { drift: [] }; // fase 5.4: o desinstalador está limpando o sistema
     const { state } = this.loadState();
     if (this.degraded) {
       // B3: cofres com falha de E/S. Protege com o último estado bom (já unido ao fail-closed pelo
       // loadState) e não grava nada: nem heartbeat, nem relógio, nem alertas marcados.
       const now = this.clock.nowForExpiry();
       const grants = state.temporaryGrants.filter((g) => g.expiresAtMs > now);
-      const drift = this.enforcer.verifyApplied?.(state.rules, grants) ?? [];
-      await this.enforcer.applyWebRules(state.rules, grants);
+      const drift = [...(this.enforcer.verifyApplied?.(state.rules, grants) ?? []), ...(await this.applyForTick(state.rules, grants))];
+      this.logDrift(drift);
       return { drift };
     }
     const chatId = state.partnerCredentials?.telegramChatId;
@@ -602,8 +608,12 @@ export class MonBlockDaemon {
     const now = this.clock.nowForExpiry();
 
     const grants = state.temporaryGrants.filter((g) => g.expiresAtMs > now);
-    const drift = [...(this.enforcer.verifyApplied?.(state.rules, grants) ?? []), ...(this.extraDrift?.() ?? [])];
-    await this.enforcer.applyWebRules(state.rules, grants);
+    const drift = [
+      ...(this.enforcer.verifyApplied?.(state.rules, grants) ?? []),
+      ...(this.extraDrift?.() ?? []),
+      ...(await this.applyForTick(state.rules, grants)),
+    ];
+    this.logDrift(drift);
 
     const alerts: string[] = [];
     const iso = (ms: number) => new Date(ms).toISOString();
@@ -631,23 +641,35 @@ export class MonBlockDaemon {
         lastCooldownAlert = { startedAtMs: cooldownStart, atMs: trustedNow };
       }
     }
-    let lastDriftAlertMs = state.lastDriftAlertMs;
-    if (drift.length > 0 && (lastDriftAlertMs === undefined || trustedNow - lastDriftAlertMs >= 3600_000)) {
-      alerts.push(`⚠️ Arquivos de bloqueio foram alterados e restaurados pelo monBlock: ${drift.join(', ')}`);
-      lastDriftAlertMs = trustedNow;
-    }
+    const tamperAlert = this.pendingTamperAlert
+      ? '🚨 Os arquivos de estado do monBlock foram alterados por fora e restaurados. Converse com a pessoa.'
+      : null;
+    if (tamperAlert) alerts.push(tamperAlert);
+    const lastDriftAlertMs = state.lastDriftAlertMs;
+    const driftAlert =
+      drift.length > 0 && (lastDriftAlertMs === undefined || trustedNow - lastDriftAlertMs >= 3600_000)
+        ? `⚠️ Arquivos de bloqueio foram alterados e restaurados pelo monBlock: ${drift.join(', ')}`
+        : null;
+    if (driftAlert) alerts.push(driftAlert);
     this.firstTick = false;
 
-    this.save({
+    const saved: MonBlockPersistentState = {
       ...state,
       temporaryGrants: grants,
       lastHeartbeatMs: trustedNow,
       cleanShutdown: false,
-      lastDriftAlertMs,
       ...(lastCooldownAlert ? { lastCooldownAlert } : {}),
-    });
+    };
+    this.save(saved);
     if (telegram && chatId) {
-      for (const text of alerts) await telegram.sendAlert(text, chatId);
+      let driftSent = false;
+      for (const text of alerts) {
+        const { ok } = await telegram.sendAlert(text, chatId);
+        if (ok && text === driftAlert) driftSent = true;
+        if (ok && text === tamperAlert) this.pendingTamperAlert = false;
+      }
+      // Fase 5.1: o throttle de 1 h só conta a partir de um envio confirmado; falha tenta no próximo tick.
+      if (driftSent) this.save({ ...saved, lastDriftAlertMs: trustedNow });
     }
     return { drift };
   }
@@ -1031,8 +1053,28 @@ export class MonBlockDaemon {
         this.save(reconciled.state);
       }
     }
+    if (reconciled.tamperDetected) this.pendingTamperAlert = true;
     this.lastGoodState = reconciled.state;
     return reconciled;
+  }
+
+  /** Fase 5.1: falha ao aplicar as regras no tick vira drift (alerta) em vez de abortar o watchdog. */
+  private async applyForTick(rules: MonBlockPersistentState['rules'], grants: MonBlockPersistentState['temporaryGrants']): Promise<string[]> {
+    try {
+      await this.enforcer.applyWebRules(rules, grants);
+      return [];
+    } catch (err) {
+      return [`apply:${(err as Error)?.message ?? String(err)}`];
+    }
+  }
+
+  /** Drift sempre em WARN; o mesmo conjunto repetido só volta ao log a cada 10 min. */
+  private logDrift(drift: string[]): void {
+    if (drift.length === 0) return;
+    const key = drift.join('|');
+    if (key === this.lastDriftLog.key && Date.now() - this.lastDriftLog.atMs < 10 * 60_000) return;
+    this.lastDriftLog = { key, atMs: Date.now() };
+    console.warn(JSON.stringify({ level: 'warn', event: 'watchdog.drift', drift, at: new Date().toISOString() }));
   }
 
   /** RN-DAEMON-09: após 5 falhas, espera `min(2^(n-5) min, 24 h)` no tempo confiável. */
@@ -1103,7 +1145,7 @@ export class MonBlockDaemon {
       state.updatedAtMs = now;
       this.save(state);
     }
-    if (grantsExpired || reconciled.tamperDetected) {
+    if ((grantsExpired || reconciled.tamperDetected) && !this.uninstallPending) {
       await this.enforcer.applyWebRules(state.rules, state.temporaryGrants);
     }
 
@@ -1928,7 +1970,17 @@ export class MonBlockDaemon {
           );
         }
 
-        await this.enforcer.restoreSystemCleanState();
+        // Fase 5.4: o watchdog não reaplica as regras por cima da limpeza enquanto a desinstalação corre.
+        this.uninstallPending = true;
+        try {
+          await this.enforcer.restoreSystemCleanState();
+        } catch (err) {
+          // Limpeza incompleta: volta a proteger (fail-closed) e conta a falha para o app.
+          this.uninstallPending = false;
+          console.error(JSON.stringify({ level: 'error', event: 'uninstall.cleanup_failed', err: (err as Error)?.message ?? String(err) }));
+          await this.applyForTick(state.rules, state.temporaryGrants);
+          return buildProblem(500, 'Desinstalação incompleta', 'A limpeza do sistema falhou; a proteção foi reaplicada. Tente de novo.', '/ipc/monblockd/uninstall-authorized');
+        }
         this.store.clearTombstone();
         this.save({
           ...state,
@@ -1943,7 +1995,16 @@ export class MonBlockDaemon {
             uninstallChatId
           );
         }
-        this.onUninstalled?.();
+        try {
+          this.onUninstalled?.();
+        } catch (err) {
+          // Desinstalador não agendado: o serviço continuaria rodando sem regras. Volta a proteger e
+          // responde 500; uma nova tentativa (já autorizada pelo cooldown ou nova credencial) refaz tudo.
+          this.uninstallPending = false;
+          console.error(JSON.stringify({ level: 'error', event: 'uninstall.schedule_failed', err: (err as Error)?.message ?? String(err) }));
+          await this.applyForTick(state.rules, []);
+          return buildProblem(500, 'Desinstalação não agendada', 'O desinstalador não iniciou; a proteção foi reaplicada. Tente de novo.', '/ipc/monblockd/uninstall-authorized');
+        }
 
         return {
           status: 200,

@@ -7,8 +7,12 @@
  * - intervalo de 1,5 s com backoff até 5 s se a inspeção passar de 800 ms (contenção do AppKit / carga);
  * - erro no ciclo → 5 s;
  * - grant `*` ativo → não inspeciona; os outros grants entram como allowlist das regras;
- * - `isAvailable` falso (helper do Windows em CLM) → o loop para de vez, sem martelar o sistema.
+ * - `isAvailable` falso (helper do Windows em CLM) → o loop espera 5, 15 e depois 60 min, chama `revive`
+ *   e tenta de novo (fase 5.3: antes parava de vez e a Camada 3 só voltava reabrindo o app).
  */
+
+/** Esperas entre tentativas de reviver a Camada 3 indisponível; a última se repete. */
+export const UNAVAILABLE_BACKOFF_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000] as const;
 
 import type { RuleEngineState } from '../domain/rule-engine.js';
 
@@ -26,6 +30,10 @@ export interface WatcherLoopOptions {
   fetchState: () => Promise<WatcherLoopState | null>;
   onRules: (rules: RuleEngineState) => void;
   isAvailable?: () => boolean;
+  /** Zera o estado "indisponível" da fonte antes de uma nova tentativa (helper do Windows). */
+  revive?: () => void;
+  /** Fonte funcionando de novo: o backoff de indisponível volta ao início. */
+  isReady?: () => boolean;
   onScheduled?: (delayMs: number) => void;
   log?: (msg: string, err?: unknown) => void;
 }
@@ -37,13 +45,22 @@ export function startBrowserWatcherLoop(options: WatcherLoopOptions): () => void
   let timer: NodeJS.Timeout | null = null;
   let nextDelayMs = 1500;
   let lastRules: RuleEngineState | null = null;
+  let unavailableStreak = 0;
 
   const tick = async (): Promise<void> => {
     if (stopped || inspecting) return;
     if (options.isAvailable && !options.isAvailable()) {
-      stopped = true;
+      const delayMs = UNAVAILABLE_BACKOFF_MS[Math.min(unavailableStreak, UNAVAILABLE_BACKOFF_MS.length - 1)];
+      unavailableStreak += 1;
+      log(JSON.stringify({ event: 'layer3.unavailable', retryInMs: delayMs }));
+      options.onScheduled?.(delayMs);
+      timer = setTimeout(() => {
+        options.revive?.();
+        void tick();
+      }, delayMs);
       return;
     }
+    if (options.isReady?.()) unavailableStreak = 0;
     inspecting = true;
     const startedAt = Date.now();
     try {

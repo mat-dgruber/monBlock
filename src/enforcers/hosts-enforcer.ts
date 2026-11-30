@@ -99,7 +99,8 @@ export function applyAtomicHostsBlock(
   }
 
   if (hostsExists && !fs.existsSync(backupPath)) {
-    fs.writeFileSync(backupPath, current, 'utf8');
+    // Fase 5.5: o backup nunca guarda o bloco do monBlock (backup apagado com o bloco já no hosts).
+    fs.writeFileSync(backupPath, current.includes(START_MARKER) ? stripManagedBlock(current) : current, 'utf8');
   }
 
   const tmpPath = `${hostsFilePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
@@ -162,7 +163,7 @@ export function rollbackHostsFromBackup(hostsFilePath: string): boolean {
   try {
     fs.copyFileSync(backupPath, tmpPath);
     fs.chmodSync(tmpPath, HOSTS_FILE_MODE); // o backup nasce 0600 (umask 077); o hosts restaurado precisa ser legível
-    fs.renameSync(tmpPath, hostsFilePath);
+    replaceFileFromTemp(tmpPath, hostsFilePath); // fase 5.4: o hosts aberto pelo DNS dá EPERM no rename
     return true;
   } finally {
     try {
@@ -171,4 +172,72 @@ export function rollbackHostsFromBackup(hostsFilePath: string): boolean {
       // Ignora erro residual de limpeza
     }
   }
+}
+
+const MANAGED_BLOCK_RE = new RegExp(`${START_MARKER}[\\s\\S]*?${END_MARKER}\\r?\\n?`, 'g');
+
+/** Conteúdo sem o(s) bloco(s) do monBlock, terminando em uma quebra de linha (ou vazio). */
+export function stripManagedBlock(content: string): string {
+  const cleaned = content.replace(MANAGED_BLOCK_RE, '').trimEnd();
+  return cleaned ? `${cleaned}\n` : '';
+}
+
+/**
+ * Fase 5.5: desinstalação. Tira só o bloco entre os marcadores do hosts atual (preserva o que a pessoa
+ * ou outro programa acrescentou depois da instalação). O `.monblock.bak` é o último recurso, quando o
+ * hosts sumiu ou não dá para ler, e só se ele próprio não tiver o bloco.
+ */
+export function removeManagedHostsBlock(hostsFilePath: string): 'stripped' | 'backup' | 'none' {
+  const read = (p: string): string | null => {
+    try {
+      return fs.readFileSync(p, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  const backupPath = `${hostsFilePath}.monblock.bak`;
+  const backup = read(backupPath);
+  const usableBackup = backup !== null && !backup.includes(START_MARKER) ? backup : null;
+  const current = read(hostsFilePath);
+  if (current !== null) {
+    const cleaned = stripManagedBlock(current);
+    // Mesmo conteúdo do backup (fora espaços no fim e CRLF): volta os bytes originais exatos.
+    const norm = (s: string) => s.replace(/\r\n/g, '\n').trimEnd();
+    if (usableBackup !== null && norm(usableBackup) === norm(cleaned)) {
+      return rollbackHostsFromBackup(hostsFilePath) ? 'backup' : 'none';
+    }
+    if (cleaned === current) return 'stripped';
+    const tmpPath = `${hostsFilePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tmpPath, cleaned, { encoding: 'utf8', mode: HOSTS_FILE_MODE });
+      fs.chmodSync(tmpPath, HOSTS_FILE_MODE);
+      replaceFileFromTemp(tmpPath, hostsFilePath);
+    } finally {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignora erro residual de limpeza
+      }
+    }
+    return 'stripped';
+  }
+  if (usableBackup !== null) return rollbackHostsFromBackup(hostsFilePath) ? 'backup' : 'none';
+  return 'none';
+}
+
+/**
+ * Fase 5.4: roda todos os passos da limpeza mesmo que um falhe (um registro travado não deixa o hosts
+ * bloqueado) e, no fim, lança um erro com os nomes dos que falharam.
+ */
+export async function runIsolatedSteps(steps: Array<[name: string, run: () => unknown]>): Promise<void> {
+  const failed: string[] = [];
+  for (const [name, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      failed.push(name);
+      console.error(JSON.stringify({ level: 'error', event: 'uninstall.step_failed', step: name, err: (err as Error)?.message ?? String(err) }));
+    }
+  }
+  if (failed.length > 0) throw new Error(`Limpeza incompleta: ${failed.join(', ')}`);
 }

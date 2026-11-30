@@ -53,7 +53,8 @@ export interface HelperChild extends EventEmitter {
 }
 
 export type HelperSpawnFn = () => HelperChild;
-export type HelperStatus = 'idle' | 'ready' | 'unavailable';
+/** `degraded`: 5 ou mais pedidos seguidos sem resposta (fase 5.3); segue tentando. */
+export type HelperStatus = 'idle' | 'ready' | 'degraded' | 'unavailable';
 
 // Atenção: dentro de String.raw não pode haver crase nem "dólar + chave" (fecham/interpolam o template JS).
 const LOOP_SCRIPT = String.raw`
@@ -207,6 +208,10 @@ export interface ForegroundHelperOptions {
   navigateTimeoutMs?: number;
   /** Chamado uma vez quando a Camada 3 fica desligada (o app avisa a pessoa). */
   onUnavailable?: () => void;
+  /** Chamado uma vez por execução quando o helper passa a travar seguido (5 timeouts). */
+  onDegraded?: () => void;
+  /** Timeouts seguidos para virar `degraded`. Padrão 5. */
+  maxConsecutiveTimeouts?: number;
 }
 
 export class ForegroundHelper {
@@ -216,6 +221,10 @@ export class ForegroundHelper {
   private readonly maxStartFailures: number;
   private readonly navigateTimeoutMs: number;
   private readonly onUnavailable?: () => void;
+  private readonly onDegraded?: () => void;
+  private readonly maxConsecutiveTimeouts: number;
+  private consecutiveTimeouts = 0;
+  private degradedNotified = false;
   private child: HelperChild | null = null;
   private ready: Promise<boolean> | null = null;
   private lineWaiter: ((line: string | null) => void) | null = null;
@@ -230,10 +239,37 @@ export class ForegroundHelper {
     this.maxStartFailures = options.maxStartFailures ?? 3;
     this.navigateTimeoutMs = options.navigateTimeoutMs ?? 3_000;
     this.onUnavailable = options.onUnavailable;
+    this.onDegraded = options.onDegraded;
+    this.maxConsecutiveTimeouts = options.maxConsecutiveTimeouts ?? 5;
   }
 
   status(): HelperStatus {
     return this.state;
+  }
+
+  /** Fase 5.3: o loop chama depois do backoff para tentar de novo um helper desligado. */
+  revive(): void {
+    if (this.disposed || this.state !== 'unavailable') return;
+    this.state = 'idle';
+    this.startFailures = 0;
+  }
+
+  /** Conta pedidos sem resposta; uma resposta volta ao normal. */
+  private recordResponse(answered: boolean): void {
+    if (answered) {
+      this.consecutiveTimeouts = 0;
+      if (this.state === 'degraded') this.state = 'ready';
+      return;
+    }
+    this.consecutiveTimeouts += 1;
+    if (this.consecutiveTimeouts >= this.maxConsecutiveTimeouts && this.state === 'ready') {
+      this.state = 'degraded';
+      console.error(JSON.stringify({ level: 'error', event: 'layer3.helper_degraded', timeouts: this.consecutiveTimeouts }));
+      if (!this.degradedNotified) {
+        this.degradedNotified = true;
+        this.onDegraded?.();
+      }
+    }
   }
 
   /** Processo e título da janela em primeiro plano; `null` se indisponível, travado ou resposta inválida. */
@@ -241,6 +277,7 @@ export class ForegroundHelper {
     if (this.disposed || this.state === 'unavailable') return null;
     if (!(await this.ensureStarted())) return null;
     const line = await this.request('probe');
+    this.recordResponse(line !== null);
     if (line === null) {
       this.stop(); // travado: o próximo probe recria
       return null;
@@ -266,6 +303,7 @@ export class ForegroundHelper {
     if (this.disposed || this.state === 'unavailable') return { ok: false, why: 'unavailable' };
     if (!(await this.ensureStarted())) return { ok: false, why: 'unavailable' };
     const line = await this.request(`navigate ${hwnd} ${url}`, this.navigateTimeoutMs);
+    this.recordResponse(line !== null);
     if (line === null) {
       this.stop(); // travado: o próximo uso recria
       return { ok: false, why: 'timeout' };
@@ -317,7 +355,8 @@ export class ForegroundHelper {
     this.ready = this.nextLine(this.readyTimeoutMs).then((line) => {
       if (line && line.includes('"ready":true')) {
         this.startFailures = 0;
-        this.state = 'ready';
+        if (this.state !== 'degraded') this.state = 'ready'; // degraded só sai com uma resposta
+
         return true;
       }
       this.stop();

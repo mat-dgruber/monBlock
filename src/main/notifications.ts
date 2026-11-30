@@ -13,7 +13,8 @@ export type NotificationEventId =
   | 'cooldown-started'
   | 'cooldown-finished'
   | 'profile-alert'
-  | 'layer3-unavailable';
+  | 'layer3-unavailable'
+  | 'layer3-degraded';
 
 export interface AppNotificationPayload {
   id: NotificationEventId;

@@ -12,6 +12,7 @@
 
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { POLICY_DOMAIN_LIMIT } from '../domain/categories.js';
 import type { ProtectionRuleset } from '../storage/state-store.js';
@@ -24,7 +25,8 @@ import {
   HOSTS_FILE_MODE,
   applyAtomicHostsBlock,
   buildManagedHostsContent,
-  rollbackHostsFromBackup,
+  removeManagedHostsBlock,
+  runIsolatedSteps,
 } from './hosts-enforcer.js';
 import {
   resolveEffectiveBlockedDomains,
@@ -63,9 +65,11 @@ export function defaultLinuxCommandExecutor(isRoot = false): (cmd: string, args:
   return async (cmd: string, args: string[]): Promise<void> => {
     if (!isRoot) return;
     try {
-      await execFileAsync(cmd, args);
-    } catch {
-      // Ignora falhas residuais em ambientes restritos/CI
+      await execFileAsync(cmd, args, { timeout: 30_000 });
+    } catch (err) {
+      // Fase 5.7: como root a falha é real (a imposição não aconteceu): registra e propaga, como no macOS.
+      console.error(JSON.stringify({ level: 'error', event: 'enforcer.command_failed', cmd, err: (err as Error)?.message ?? String(err) }));
+      throw err;
     }
   };
 }
@@ -143,7 +147,9 @@ export class LinuxPlatformEnforcer implements PlatformEnforcer {
 
     if (contentDiffers || this.hostsModeWrong()) {
       // Trava chattr +i impede escrita/rename atômico: remove temporariamente se configurada
-      await this.commandExecutor('chattr', ['-i', this.hostsPath]);
+      // Sistema de arquivos sem atributos (overlay, tmpfs): sem trava para tirar, a escrita segue.
+      // O `+i` abaixo continua propagando a falha (vira drift `apply:` no watchdog).
+      await Promise.resolve(this.commandExecutor('chattr', ['-i', this.hostsPath])).catch(() => undefined);
       try {
         applyAtomicHostsBlock(this.hostsPath, expected.blockedDomains);
         if (fs.existsSync(this.hostsPath)) fs.chmodSync(this.hostsPath, HOSTS_FILE_MODE);
@@ -215,18 +221,13 @@ export class LinuxPlatformEnforcer implements PlatformEnforcer {
   }
 
   public async restoreSystemCleanState(): Promise<void> {
-    await this.commandExecutor('chattr', ['-i', this.hostsPath]);
-    const restored = rollbackHostsFromBackup(this.hostsPath);
-    if (!restored && fs.existsSync(this.hostsPath)) {
-      const current = fs.readFileSync(this.hostsPath, 'utf8');
-      const cleaned = current
-        .replace(/# >>> MONBLOCK START >>>[\s\S]*?# <<< MONBLOCK END <<<\n?/g, '')
-        .trimEnd();
-      writeFileAtomically(this.hostsPath, cleaned ? `${cleaned}\n` : '');
-    }
-
-    for (const p of [...this.chromiumPolicyPaths, ...(this.firefoxPolicyPath ? [this.firefoxPolicyPath] : [])]) {
-      fs.rmSync(p, { force: true });
-    }
+    // Fase 5.4/5.5: passos isolados; o hosts perde só o bloco do monBlock.
+    await runIsolatedSteps([
+      ['hosts-attr', () => this.commandExecutor('chattr', ['-i', this.hostsPath])],
+      ['hosts', () => removeManagedHostsBlock(this.hostsPath)],
+      ...[...this.chromiumPolicyPaths, ...(this.firefoxPolicyPath ? [this.firefoxPolicyPath] : [])].map(
+        (p): [string, () => void] => [`politica:${path.basename(p)}`, () => fs.rmSync(p, { force: true })]
+      ),
+    ]);
   }
 }
