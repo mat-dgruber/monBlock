@@ -23,3 +23,4 @@
 | [0017](0017-dns-familia-cloudflare-nos-navegadores.md) | **DNS Família (Cloudflare for Families) por Política nos Navegadores com a Categoria Adulto Ativa** | `Implementada` | 2026-11-29 |
 | [0018](0018-camada3-windows-url-por-uia-e-mesma-aba.md) | **Camada 3 no Windows: URL por UI Automation e Página de Bloqueio na Mesma Aba** | `Implementada` | 2026-11-29 |
 | [0019](0019-canal-autenticado-app-daemon.md) | **Canal Autenticado e Cifrado entre o App e o monblockd no Windows (X25519 + Ed25519 + AES-256-GCM)** | `Implementada` | 2026-11-29 |
+| [0020](0020-assinatura-de-releases-e-updater-autenticado.md) | **Manifesto de Release Assinado (Ed25519) e Assinatura de Plataforma no Build** | `Implementada` | 2026-12-09 |

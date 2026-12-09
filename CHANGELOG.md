@@ -5,6 +5,23 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+### Segurança
+- **Atualizações autenticadas (ADR-0020).** O app só oferece uma versão nova se a release trouxer `monBlock-<versão>.manifest.json` assinado em Ed25519 pela chave de releases do autor, que fica no 1Password e não no GitHub. O SHA-256 do instalador vem desse manifesto; o `.sha256` e as notas da release deixam de valer para o app. Antes, quem controlasse a release trocava instalador e hash juntos.
+  - O manifesto precisa ser da mesma versão da tag (sem reaproveitar manifesto antigo) e ter no máximo 64 KB.
+  - Removido o `allowUnverified` do download.
+
+### Adicionado
+- `scripts/release-sign.mjs`: gera a chave (`keygen`, privada direto para o 1Password) e assina o manifesto (`sign`).
+- Assinatura de plataforma opcional no build: `MONBLOCK_SIGN_CMD` (Authenticode do monblockd, app, Setup e desinstalador no Windows) e `MONBLOCK_NOTARY_PROFILE` (notarização no macOS; Developer ID passa a usar hardened runtime + timestamp).
+
+### Alterado
+- **Política de Privacidade e Termos de Uso 2.0**, alinhados ao produto real da 0.12.0:
+  - terceiros listados com o que recebem e quando: Telegram, Cloudflare (DNS família) e GitHub;
+  - caminhos, logs e desinstalação para Windows e macOS;
+  - licença proprietária e gratuita (o texto antigo dizia "código aberto"), contato de privacidade, bases legais da LGPD e foro do domicílio do usuário;
+  - aviso de mudanças pelas notas da release.
+- Tela "Privacidade e Termos" do app resume os mesmos pontos e mostra o endereço dos documentos completos.
+- README: seção de privacidade com tabela de terceiros e nova seção de licença.
 
 ## [0.12.0] - 2026-11-29
 ### Segurança

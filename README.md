@@ -36,6 +36,7 @@
 - [Desinstalação](#-desinstalação)
 - [Resolução de problemas](#-resolução-de-problemas)
 - [Privacidade](#-privacidade)
+- [Licença](#-licença)
 - [Como funciona por dentro](#-como-funciona-por-dentro)
 - [Guia do desenvolvedor](#-guia-do-desenvolvedor)
 - [Governança e ADRs](#-governança-e-adrs)
@@ -115,6 +116,8 @@ Ainda não há release para macOS. Use uma destas opções:
 
 - **Artefatos do CI:** na aba [Actions](https://github.com/mat-dgruber/monBlock/actions), abra a última execução verde da `main` e baixe `monblockd-pkg` (o serviço) e `monBlock-app` (o app).
 - **Compilar:** veja o [Guia do desenvolvedor](#-guia-do-desenvolvedor) (`npm run build:pkg` e `npm run build:app`).
+
+> **Sem Developer ID por enquanto.** O `.pkg` e o app não são notarizados pela Apple, então o Gatekeeper recusa na primeira abertura. Abra uma vez, depois vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**. Confira antes o SHA-256 publicado na release.
 
 ### Passo a passo
 
@@ -299,7 +302,7 @@ As palavras-chave casam só como **palavra inteira**, com exceções para contex
 
 - **Windows:** baixe o instalador novo e execute por cima (UAC). Regras, pareamento e códigos são mantidos.
 - **macOS:** instale o `monblockd.pkg` novo por cima e substitua o `monBlock.app`.
-- O app verifica atualizações publicadas e confere o SHA-256 do download. Pré-releases não são oferecidas pelo atualizador.
+- O app verifica atualizações ao abrir e só oferece uma versão nova se a release trouxer um **manifesto assinado** pela chave do autor (Ed25519, ADR-0020); o SHA-256 do download vem desse manifesto. Releases sem manifesto e pré-releases não são oferecidas.
 
 ---
 
@@ -386,10 +389,24 @@ A partir da 0.12.0, o app sai sozinho no fim da sessão. Se acontecer, atualize.
 
 ## 🔒 Privacidade
 
-- O vigia de abas lê o título e a URL da aba ativa **só em memória**; nada disso vai para log ou para fora do computador.
-- O Ajudante recebe o site, o motivo que você escreveu e a regra que bloqueou, só quando você pede um desbloqueio, além dos alertas descritos acima.
+O monBlock não tem servidor próprio, analytics nem telemetria. Fora do computador, os dados vão só para:
+
+| Para onde | O quê | Quando |
+|---|---|---|
+| **Telegram** (seu bot) | Endereço e título da página, motivo, regra e código de desafio; alertas de proteção; códigos de emergência (só ao Ajudante) | Quando você pede desbloqueio, nos alertas e no pareamento |
+| **Cloudflare** (DNS família) | Nomes dos sites acessados nos navegadores suportados e o seu IP | Sempre que a categoria Adulto está ligada (padrão) |
+| **GitHub** | Versão instalada e o seu IP | Ao abrir o app (verificação de atualização) |
+
+- O vigia de abas lê o título e a URL da aba ativa **só em memória**: nada disso vai para log, e só sai do computador num pedido de desbloqueio.
 - O token do bot e as credenciais ficam cifrados (AES-256-GCM) na pasta do serviço. O app mostra o chat do Ajudante mascarado.
-- Documentos: [Política de privacidade](docs/legal/privacy-policy.md) · [Termos de uso](docs/legal/terms-of-use.md).
+- A desinstalação não apaga o que já foi enviado a esses serviços.
+- Documentos: [Política de privacidade](docs/legal/privacy-policy.md) · [Termos de uso](docs/legal/terms-of-use.md) · Contato: matheus.gruber123@gmail.com.
+
+---
+
+## 📜 Licença
+
+O monBlock é **gratuito** e **proprietário**: o código fica público para consulta, mas não é de código aberto. Você pode instalar e usar nos seus computadores conforme os [Termos de uso](docs/legal/terms-of-use.md); copiar, modificar ou redistribuir não é permitido. Veja [LICENSE](LICENSE).
 
 ---
 
@@ -471,7 +488,26 @@ export MONBLOCK_CODESIGN_ID="Developer ID Application: Seu Nome (TEAMID)"
 export MONBLOCK_INSTALLER_ID="Developer ID Installer: Seu Nome (TEAMID)"
 ```
 
-Sem elas, os scripts usam assinatura ad-hoc.
+Sem elas, os scripts usam assinatura ad-hoc. Com `MONBLOCK_NOTARY_PROFILE` (perfil do `xcrun notarytool store-credentials`), `.pkg` e `.app` também são notarizados e grampeados.
+
+No Windows, para Authenticode, defina o comando do provedor com `$f` no lugar do arquivo:
+
+```powershell
+$env:MONBLOCK_SIGN_CMD = 'signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /sha1 <thumbprint> $f'
+```
+
+### Publicar uma release (ADR-0020)
+
+1. Atualize `package.json`, `VERSION` e `CHANGELOG.md`; gere os instaladores (`npm run build:setup:win`, `npm run build:pkg`).
+2. Assine o manifesto com a chave do 1Password (ela nunca vai para o GitHub):
+
+```bash
+MONBLOCK_RELEASE_KEY="$(op document get 'monBlock release key')" node scripts/release-sign.mjs sign 0.13.0 build/windows-setup/monBlock-Setup-0.13.0.exe build/monblockd.pkg
+```
+
+3. Crie a release **estável** `v0.13.0` e anexe os instaladores, os `.sha256`, `monBlock-0.13.0.manifest.json` e o `.sig`. Sem os dois últimos, o app não oferece a atualização.
+
+A chave pública fica em `src/main/release-key.ts`; ela foi gerada uma vez com `node scripts/release-sign.mjs keygen` (privada direto para o 1Password).
 
 ### Testes de ponta a ponta
 
@@ -516,6 +552,7 @@ As decisões de arquitetura ficam em [`docs/adrs/`](docs/adrs/README.md):
 | [0017](docs/adrs/0017-dns-familia-cloudflare-nos-navegadores.md) | DNS família da Cloudflare nos navegadores |
 | [0018](docs/adrs/0018-camada3-windows-url-por-uia-e-mesma-aba.md) | Camada 3 no Windows: URL por UI Automation e mesma aba |
 | [0019](docs/adrs/0019-canal-autenticado-app-daemon.md) | Canal autenticado e cifrado entre app e daemon |
+| [0020](docs/adrs/0020-assinatura-de-releases-e-updater-autenticado.md) | Manifesto de release assinado e updater autenticado |
 
 ---
 
