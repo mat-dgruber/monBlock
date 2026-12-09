@@ -1,7 +1,7 @@
 # Especificação de Design: Revisão da Política de Privacidade e dos Termos de Uso
 
-**Data:** 2026-11-09  
-**Status:** Minuta interna — revisão técnica e decisões do usuário incorporadas; aprovação formal da spec pendente  
+**Data:** 2026-11-09 · **Revisão v2:** 2026-12-09 (alinhamento à versão 0.12.0)  
+**Status:** Spec v2 aprovada em 2026-12-09; documentos 2.0 preenchidos com as decisões do autor (contato: e-mail pessoal; gratuito; aviso via GitHub Releases; bases legais e foro propostos). **Revisão por advogado não realizada, por decisão do autor.**  
 **Escopo:** `docs/legal/privacy-policy.md`, `docs/legal/terms-of-use.md`  
 **Artefato:** especificação em `docs/ai/specs/`, conforme a governança documental do repositório.  
 **Base:** revisão assistida por IA dos documentos atuais e inspeção técnica do código; não constitui aconselhamento jurídico.
@@ -36,6 +36,31 @@ Esta especificação orienta a correção documental sem presumir fatos técnico
 - O estado local é persistido em cópias cifradas em caminhos de sistema; pedidos concluídos têm rotina de expiração inferior a 24 horas, mas não há prazo geral de retenção para todo estado (`src/daemon/entry.ts`, `src/storage/state-store.ts`, `src/daemon/unblock-requests.ts`).
 - Os caminhos conhecidos de dados/serviços são removidos pelo desinstalador; isso não demonstra exclusão integral de backups, dados fora desses caminhos ou cópias em serviços externos (`packaging/macos/uninstall.sh`).
 - Foram encontrados usos de `console.error`, mas não uma política própria de gravação/rotação. Retenção de `stderr` pelo `launchd`/sistema não foi determinada. O `.pkg` final é salvo em `os.tmpdir()` e não tem expiração/remoção explícita visível no fluxo examinado (`src/main/updater.ts`).
+
+## 1.3 Revisão v2 (2026-12-09) — fatos da versão 0.12.0
+
+A seção 1.2 descreve a versão macOS de novembro. Desde então o produto passou a ser distribuído **principalmente para Windows** (releases `v0.11.0` e `v0.12.0`, pre-release). Fatos conferidos no código em `590bca8`; prevalecem sobre a seção 1.2 quando divergirem:
+
+- **Licença.** `LICENSE` é proprietária ("Todos os direitos reservados"); `package.json` é `UNLICENSED`. A Política atual diz "código auditável e de código aberto" — afirmação **falsa**, deve sair.
+- **Plataformas.** Windows (serviço `monblockd` como SYSTEM, instalador Inno Setup), macOS (`.pkg` + LaunchDaemon) e base Linux (ADR-0014, sem distribuição). Os documentos devem cobrir pelo menos Windows e macOS, sem citar só caminhos de macOS.
+- **Caminhos locais.**
+  - Windows: `%ProgramData%\monBlock\` (`db\`, `run\`, `logs\`), acesso só de SYSTEM e Administradores; hosts em `%SystemRoot%\System32\drivers\etc\hosts`; políticas de navegador em `HKLM\Software\Policies\…`.
+  - macOS: `/Library/Application Support/…`, `/var/run/monblock/` e políticas `.plist`/perfil.
+- **Logs.**
+  - Windows: `%ProgramData%\monBlock\logs`, rotação por tamanho (1 MB × 5 arquivos), via `monblockd-service.xml`.
+  - macOS: `/var/log/monblockd.log` (daemon) e `/tmp/monblock-watcher.log` (vigia), sem rotação própria.
+  - Os logs são JSON estruturado; a URL da Camada 3 fica "só em memória, nunca em log" (CHANGELOG 0.12.0). Confirmar com amostra de log antes de afirmar.
+- **DNS família (ADR-0017), novo terceiro.** Com a categoria Adulto ligada (vem ligada por padrão), Chrome, Edge, Brave, Chromium, Vivaldi, Dia, Arc e Firefox usam DNS-over-HTTPS travado em `https://family.cloudflare-dns.com/dns-query`. **Todas as consultas DNS desses navegadores vão para a Cloudflare**, com o IP do usuário. Isso também força o SafeSearch do Google. É o maior fluxo de dados para terceiros do produto e não aparece na Política atual.
+- **Camada 3, Windows.** O vigia lê a URL da aba ativa por UI Automation (Chrome, Edge, Brave, Dia) e o título da janela. A avaliação é local; a URL só sai do computador quando a pessoa pede liberação.
+- **Telegram, inventário por fluxo** (`src/daemon/telegram-client.ts`, `src/daemon/monblockd.ts`):
+  1. *Convite de pareamento:* nome do Ajudante e, se houver, nome da máquina.
+  2. *Kit de emergência:* 5 códigos de recuperação em texto, enviados só ao Ajudante. Localmente só ficam hashes.
+  3. *Pedido de liberação:* domínio, **URL completa normalizada**, título (até 120 caracteres, e-mails trocados por `[EMAIL_REDACTED]`), regra/categoria que bloqueou, motivo digitado (até 500 caracteres), tempo pedido e código de desafio. Envio de imagem existe no cliente (`sendPhoto` com `blurredSnapshotRef`), mas **nenhum produtor de imagem existe na 0.12.0** → a Política não deve prometer nem omitir: dizer "texto; não enviamos capturas de tela nesta versão".
+  4. *Alertas de adulteração/inatividade:* horários de inatividade, se o serviço foi parado, drift das regras, adulteração dos cofres, início da espera de 72 h para desinstalar e lembretes a cada 24 h.
+  5. *Comandos do Ajudante* (`/status`, `/bloquear`, `/liberar`, `/revogar`): domínios e estado das regras; o `/status` mascara o chat do Ajudante.
+  6. *Polling* (`getUpdates`): o daemon consulta a API do Telegram periodicamente com o token do bot.
+- **Updater.** Repositório `mat-dgruber/monBlock` (corrige a 1.2). Consulta automática ao abrir o app, com `User-Agent: monBlock/<versão>`. Escolhe o asset da plataforma (`.exe` no Windows, `.pkg` no macOS), exige SHA-256 (fail-closed), baixa em `os.tmpdir()` e só apaga o arquivo temporário em caso de **falha**; o instalador baixado com sucesso permanece no temporário.
+- **Sem telemetria própria.** Não há servidor do projeto, analytics nem crash reporting no código (nenhum endpoint além de `api.telegram.org`, `api.github.com`/download do GitHub e a Cloudflare via navegador).
 
 ## 2. Objetivos
 
@@ -106,6 +131,18 @@ Reformular “sem garantias de qualquer tipo” para deixar explícitas as limit
 
 Manter a explicação da autorização do Ajudante e do período de 72 horas, mas confirmar que a descrição corresponde ao produto. Esclarecer limitações técnicas e efeitos previsíveis de bloqueios involuntários, sem prometer infalibilidade. Não sugerir que o mecanismo substitui serviços de emergência ou atendimento profissional.
 
+### R9 — Coerência com licença e plataformas (v2)
+
+Remover "código aberto/auditável". Descrever o software como proprietário, distribuído gratuitamente (confirmar modelo de preço antes). Toda tabela de armazenamento traz Windows e macOS lado a lado; nenhum caminho, ferramenta (`uninstall.sh`, Keychain, `safeStorage`) ou serviço de uma plataforma é apresentado como universal.
+
+### R10 — DNS família como tratamento por terceiro (v2)
+
+A Política informa em linguagem simples: com a categoria Adulto ligada, as consultas DNS dos navegadores suportados vão para a Cloudflare (Cloudflare for Families), com o endereço IP do usuário; a finalidade é filtrar conteúdo adulto; a Cloudflare trata os dados sob a política dela; a configuração só é desligada com autorização do Ajudante. Tratar como possível transferência internacional (pendência jurídica). Não afirmar retenção da Cloudflare sem citar a fonte atual do provedor.
+
+### R11 — Termos alinhados ao produto Windows (v2)
+
+Os Termos descrevem: serviço privilegiado (SYSTEM/root) que altera hosts, políticas de navegador e DNS; reabertura automática do app no logon e a cada 5 min (Windows); desinstalação só pelo fluxo autorizado ou espera de 72 h; recomendação de conta padrão (o produto não protege contra administrador decidido a desligá-lo); limites conhecidos (navegadores fora da lista, Tor, navegadores portáteis). Sem promessa de eficácia total.
+
 ## 5. Casos de borda e invariantes documentais
 
 - Se um fluxo Telegram falhar parcialmente, repetir ou enviar mensagem com imagem, a descrição não deve generalizar todos os payloads; revisar cada tipo de mensagem e distinguir dados tentados de dados efetivamente transmitidos quando isso for tecnicamente determinável.
@@ -129,6 +166,11 @@ Manter a explicação da autorização do Ajudante e do período de 72 horas, ma
 - [ ] Cooldown e recuperação são descritos sem garantias incompatíveis com o comportamento real.
 - [ ] A redação final foi revisada por advogado com experiência em LGPD e direito do consumidor antes da publicação.
 - [ ] Não foram alterados código ou comportamento do aplicativo nesta iniciativa.
+- [ ] (v2) Nenhuma menção a "código aberto"; licença proprietária coerente com `LICENSE`.
+- [ ] (v2) Caminhos, logs e desinstalação descritos para Windows e macOS.
+- [ ] (v2) DNS família/Cloudflare listado como terceiro, com finalidade e condição de ativação.
+- [ ] (v2) Inventário Telegram cobre os 6 fluxos da seção 1.3, incluindo URL completa e alertas; imagem descrita como não enviada na 0.12.0.
+- [ ] (v2) Instalador baixado pelo updater descrito como mantido no temporário do sistema.
 
 ## 7. Dependências e informações pendentes
 
@@ -138,6 +180,9 @@ Manter a explicação da autorização do Ajudante e do período de 72 horas, ma
 4. Confirmação de localização/processamento dos provedores e orientação jurídica sobre transferências internacionais.
 5. Decisão sobre canal efetivo de aviso de alterações materiais dos Termos; não prometer aviso in-app sem mecanismo real.
 6. Parecer jurídico sobre LGPD, eventual GDPR, CDC, uso por menores, responsabilidade e cláusulas de recuperação.
+7. (v2) Modelo de distribuição/preço (gratuito? pago?) — muda a relação de consumo nos Termos.
+8. (v2) Amostra real de log do Windows e do macOS para confirmar que URL, título e segredos não aparecem.
+9. (v2) Política de privacidade vigente da Cloudflare for Families e da Telegram, citadas por link na data da minuta.
 
 ## 8. Alternativas e trade-offs
 
