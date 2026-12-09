@@ -1,17 +1,17 @@
 /**
- * Módulo de Atualização In-App do monBlock no macOS (`src/main/updater.ts`).
+ * Atualização in-app do monBlock (`src/main/updater.ts`, ADR-0020).
  *
- * Responsável por:
- * - Consultar a API de Releases do GitHub via HTTPS
- * - Comparar versões SemVer
- * - Baixar o instalador `.pkg` para a pasta temporária de forma atômica
- * - Validar a integridade criptográfica SHA-256 antes da disponibilização
+ * - Consulta `/releases/latest` do GitHub (só releases estáveis).
+ * - Só confia no SHA-256 de um manifesto `monBlock-<versão>.manifest.json` assinado em Ed25519 pela chave
+ *   de releases do autor (`release-key.ts`), que não fica no GitHub. `.sha256` e notas da release são ignorados.
+ * - Baixa o instalador para a pasta temporária e confere o hash antes de devolver o caminho.
  */
 
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { RELEASE_PUBLIC_KEY_PEM } from './release-key.js';
 
 export interface UpdateCheckResult {
   hasUpdate: boolean;
@@ -30,6 +30,8 @@ export interface CheckForUpdatesOptions {
   timeoutMs?: number;
   /** Escolhe o instalador da release: `.pkg` no macOS, `monBlock-Setup-*.exe` no Windows (W16). */
   platform?: NodeJS.Platform;
+  /** Chave pública Ed25519 (PEM) das releases; testes injetam a sua. */
+  publicKey?: string;
 }
 
 /** Asset do instalador de cada plataforma; outras plataformas não recebem arquivo. */
@@ -42,7 +44,6 @@ export function isInstallerAssetFor(name: string, platform: NodeJS.Platform): bo
 export interface DownloadUpdateOptions {
   installerUrl: string;
   expectedSha256?: string;
-  allowUnverified?: boolean;
   targetDir?: string;
   fetchFn?: typeof fetch;
   onProgress?: (percent: number) => void;
@@ -54,59 +55,33 @@ export interface DownloadUpdateResult {
   error?: string;
 }
 
+const MAX_MANIFEST_BYTES = 64 * 1024;
+
+export interface ReleaseManifest {
+  schema: 1;
+  version: string;
+  files: Array<{ name: string; sha256: string }>;
+}
+
 /**
- * Extrai o hash SHA-256 (64 hex) correspondente a um arquivo a partir de texto.
- * Suporta:
- * 1. Formato GNU (shasum -a 256): `<hash>  <filename>` ou `<hash> *<filename>`
- * 2. Formato BSD (openssl dgst -sha256): `SHA256 (<filename>) = <hash>`
- * 3. Arquivo contendo exclusivamente o hash: `^[a-fA-F0-9]{64}$`
- * 4. Padrões comuns em notas de release: `sha256:\s*([a-fA-F0-9]{64})` ou linha contendo o filename e hash
+ * Verifica a assinatura Ed25519 sobre os bytes exatos do manifesto e só então faz o parse.
+ * Lança erro legível em qualquer falha (fail-closed).
  */
-export function extractSha256FromText(text: string, filename?: string): string | undefined {
-  if (!text || typeof text !== 'string') return undefined;
-
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const targetName = filename ? path.basename(filename).toLowerCase() : undefined;
-
-  // 1. Procura linha a linha se temos um targetName
-  if (targetName) {
-    for (const line of lines) {
-      const lowerLine = line.toLowerCase();
-      if (!lowerLine.includes(targetName)) continue;
-
-      // GNU format: <hash>  <filename>
-      const gnuMatch = line.match(/^([a-fA-F0-9]{64})\s+[* ]?(?:.*\/)?([^\s/]+)/);
-      if (gnuMatch && gnuMatch[2]?.toLowerCase() === targetName) {
-        return gnuMatch[1]!.toLowerCase();
-      }
-
-      // BSD format: SHA256 (<filename>) = <hash>
-      const bsdMatch = line.match(/SHA256\s*\((?:.*\/)?([^)]+)\)\s*=\s*([a-fA-F0-9]{64})/i);
-      if (bsdMatch && bsdMatch[1]?.toLowerCase() === targetName) {
-        return bsdMatch[2]!.toLowerCase();
-      }
-
-      // Linha genérica contendo o nome e 64 hex chars
-      const genericHash = line.match(/\b([a-fA-F0-9]{64})\b/);
-      if (genericHash) {
-        return genericHash[1]!.toLowerCase();
-      }
-    }
+export function verifyReleaseManifest(manifest: Buffer, signatureB64: string, publicKeyPem: string, expectedVersion: string): ReleaseManifest {
+  if (manifest.length > MAX_MANIFEST_BYTES) throw new Error('atualização sem assinatura válida (manifesto grande demais)');
+  let ok = false;
+  try {
+    ok = crypto.verify(null, manifest, crypto.createPublicKey(publicKeyPem), Buffer.from(signatureB64.trim(), 'base64'));
+  } catch {
+    ok = false;
   }
-
-  // 2. Se o arquivo for apenas o hash (ou tiver 1 hash isolado)
-  const singleHashMatch = text.trim().match(/^([a-fA-F0-9]{64})$/);
-  if (singleHashMatch) {
-    return singleHashMatch[1]!.toLowerCase();
+  if (!ok) throw new Error('atualização sem assinatura válida');
+  const parsed = JSON.parse(manifest.toString('utf8')) as ReleaseManifest;
+  if (parsed.schema !== 1 || !Array.isArray(parsed.files)) throw new Error('atualização sem assinatura válida (manifesto inválido)');
+  if (parsed.version !== expectedVersion) {
+    throw new Error(`versão do manifesto (${parsed.version}) difere da release (${expectedVersion})`);
   }
-
-  // 3. Fallback: procurar rótulos explícitos como "sha256: <hash>" ou "SHA-256: <hash>"
-  const labeledMatch = text.match(/(?:sha-?256|checksum)[\s:=]+([a-fA-F0-9]{64})/i);
-  if (labeledMatch) {
-    return labeledMatch[1]!.toLowerCase();
-  }
-
-  return undefined;
+  return parsed;
 }
 
 /**
@@ -179,47 +154,43 @@ export async function checkForAppUpdates(options: CheckForUpdatesOptions): Promi
     const hasUpdate = Boolean(latestClean) && compareSemver(latestClean, currentClean) > 0;
 
     let installerUrl: string | undefined;
-    let installerFilename: string | undefined;
     let sha256: string | undefined;
 
-    if (Array.isArray(data.assets)) {
-      const installerAsset = data.assets.find((a) => isInstallerAssetFor(a.name, options.platform ?? process.platform));
-      if (installerAsset) {
-        installerUrl = installerAsset.browser_download_url;
-        installerFilename = installerAsset.name;
-
-        // Procura asset de checksum dedicado
-        const checksumAsset = data.assets.find((a) => {
-          const lower = a.name.toLowerCase();
-          return (
-            lower === `${installerAsset.name.toLowerCase()}.sha256` ||
-            lower === 'checksums.txt' ||
-            lower === 'sha256sums' ||
-            lower === 'sha256sums.txt' ||
-            lower.endsWith('.sha256')
-          );
-        });
-
-        if (checksumAsset?.browser_download_url) {
-          try {
-            const csRes = await fetchFn(checksumAsset.browser_download_url, {
-              signal: controller.signal,
-              headers: { 'User-Agent': `monBlock/${currentVersion}` },
-            });
-            if (csRes.ok) {
-              const csText = await csRes.text();
-              sha256 = extractSha256FromText(csText, installerFilename);
-            }
-          } catch {
-            // Falha tolerante na leitura do asset de checksum, prossegue para fallback
-          }
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const installerAsset = hasUpdate ? assets.find((a) => isInstallerAssetFor(a.name, options.platform ?? process.platform)) : undefined;
+    if (installerAsset) {
+      try {
+        const manifestName = `monBlock-${latestClean}.manifest.json`;
+        const fetchAsset = async (name: string): Promise<Buffer> => {
+          const asset = assets.find((a) => a.name === name);
+          if (!asset) throw new Error(`atualização sem assinatura válida (falta ${name})`);
+          const res = await fetchFn(asset.browser_download_url, {
+            signal: controller.signal,
+            headers: { 'User-Agent': `monBlock/${currentVersion}` },
+          });
+          if (!res.ok) throw new Error(`atualização sem assinatura válida (HTTP ${res.status} em ${name})`);
+          return Buffer.from(await res.arrayBuffer());
+        };
+        const manifest = verifyReleaseManifest(
+          await fetchAsset(manifestName),
+          (await fetchAsset(`${manifestName}.sig`)).toString('utf8'),
+          options.publicKey ?? RELEASE_PUBLIC_KEY_PEM,
+          latestClean
+        );
+        const entry = manifest.files.find((f) => f.name === installerAsset.name);
+        if (!entry || !/^[a-f0-9]{64}$/i.test(entry.sha256)) {
+          throw new Error(`atualização sem assinatura válida (${installerAsset.name} fora do manifesto)`);
         }
+        installerUrl = installerAsset.browser_download_url;
+        sha256 = entry.sha256.toLowerCase();
+      } catch (err: unknown) {
+        return {
+          hasUpdate: false,
+          currentVersion,
+          latestVersion: latestClean || undefined,
+          error: err instanceof Error ? err.message : String(err),
+        };
       }
-    }
-
-    // Fallback: tentar extrair do corpo da release se ainda não resolveu
-    if (!sha256 && data.body) {
-      sha256 = extractSha256FromText(data.body, installerFilename);
     }
 
     return {
@@ -249,14 +220,13 @@ export async function downloadAppUpdate(options: DownloadUpdateOptions): Promise
   const {
     installerUrl,
     expectedSha256,
-    allowUnverified = false,
     targetDir = os.tmpdir(),
     fetchFn = fetch,
     onProgress,
   } = options;
 
   // Política estrita Fail-Closed: se não há SHA-256 e unverified não foi explicitamente consentido, recusa
-  if (!expectedSha256 && !allowUnverified) {
+  if (!expectedSha256) {
     return {
       success: false,
       error: 'Atualização recusada (Fail-Closed Zero-Trust): a release não possui assinatura de integridade SHA-256 verificável.',

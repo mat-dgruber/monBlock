@@ -1,71 +1,150 @@
 # Política de Privacidade — monBlock
 
-_Última atualização: 9 de novembro de 2026_  
-_Versão: 1.0 (Conforme LGPD, GDPR e Apple Privacy Guidelines)_
+<!-- Base: spec docs/ai/specs/2026-11-09-revisao-documentos-legais-design.md (v2). Revisão por advogado: NÃO realizada (decisão do autor em 2026-12-09). -->
 
-O **monBlock** foi concebido sob o princípio de **Privacy by Design** (Privacidade por Padrão e desde a Concepção). Nosso modelo operacional fundamenta-se na **custódia local estrita**: o software é um guardião de foco e compromisso compartilhado que opera em seu dispositivo sem qualquer telemetria, rastreamento comportamental ou dependência de servidores proprietários em nuvem.
-
----
-
-## 1. Princípios Fundamentais
-
-1. **Zero Coleta Externa**: O monBlock não possui servidores de coleta de dados, bancos de dados remotos de usuários ou ferramentas de analytics.
-2. **Inspeção de Navegação 100% em Memória**: Quando o recurso de bloqueio de palavras-chave do vigia (`macos-watcher`) está ativo, a URL e o título da aba em foco são avaliados localmente em tempo real contra as listas de bloqueio e descartados imediatamente da memória. Nenhum histórico de navegação é gravado em disco ou transmitido a terceiros.
-3. **Sem Venda ou Compartilhamento de Dados**: Nenhuma informação gerada pelo aplicativo é vendida, monetizada ou compartilhada com anunciantes ou corretores de dados.
+_Versão 2.0 · Referente ao monBlock 0.12.0 · Última atualização: 9 de dezembro de 2026_
 
 ---
 
-## 2. Dados Processados e Onde Ficam Armazenados
+## 1. Quem somos e como falar conosco
 
-| Dado                                           | Finalidade                                                      | Local de Armazenamento                                                        | Transmitido Externamente?                                                 |
-| :--------------------------------------------- | :-------------------------------------------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------------ |
-| **Listas de Bloqueio e Categorias**            | Definir quais domínios e termos são bloqueados                  | Arquivo local criptografado (`/var/run/monblock/`)                            | **Não** (apenas local)                                                    |
-| **Token do Bot e Chat ID do Telegram**         | Enviar pedidos de liberação e códigos de emergência ao Ajudante | Cofre criptografado com chave de hardware (`safeStorage` / Keychain do macOS) | Apenas enviado diretamente à API oficial do Telegram (`api.telegram.org`) |
-| **Códigos de Emergência (Kit de Recuperação)** | Permitir desinstalação ou liberação emergencial                 | Armazenados apenas como hashes criptográficos irreversíveis (SHA-256)         | **Não** (apenas o hash local)                                             |
-| **Temporizador de Cooldown (72h)**             | Garantir o período de reflexão do compromisso                   | Arquivo local do daemon com verificação de integridade                        | **Não** (apenas local)                                                    |
+O monBlock é um aplicativo de autocontrole digital do projeto **CCAT (Compromisso Compartilhado com Ajuda de Terceiros)**, criado por **Matheus Diniz Gruber de Oliveira**, pessoa física. CCAT é o nome do projeto, não uma empresa registrada.
 
----
+- **Responsável pelo tratamento de dados (controlador):** Matheus Diniz Gruber de Oliveira, pessoa física, que também atende como encarregado (contato de privacidade).
+- **Canal de privacidade:** matheus.gruber123@gmail.com
 
-## 3. Comunicação com Serviços de Terceiros
-
-A única comunicação de rede originada pelo monBlock ocorre nos seguintes casos explícitos e controlados pelo usuário:
-
-1. **Telegram Bot API (`api.telegram.org`)**:
-   - Utilizada exclusivamente quando o usuário configura a integração com o Telegram para notificar o Ajudante sobre pedidos de desbloqueio temporário.
-   - O tráfego ocorre via HTTPS direto entre o seu computador e os servidores do Telegram, sem servidores intermediários.
-2. **Consulta Automática de Atualizações (GitHub Releases)**:
-   - Uma requisição de leitura à API pública do GitHub (`https://api.github.com/repos/matheus-diniz/monBlock/releases/latest`) ocorre **automaticamente ao abrir o aplicativo**, com a finalidade exclusiva de identificar a disponibilidade de novas versões estáveis ou correções de segurança. Nenhuma informação pessoal ou de telemetria é enviada nessa consulta.
-   - O download do instalador oficial `.pkg` adota a política de integridade estrita **Fail-Closed (Zero-Trust)**: requer a resolução obrigatória de hash SHA-256 (via assets dedicados `.sha256`, `checksums.txt`, `SHA256SUMS` ou notas oficiais da release). Se o hash for divergente ou se a release remota não fornecer assinatura de integridade verificável, o download in-app é recusado e o instalador não é executado.
+Use esse canal para dúvidas sobre esta Política e para exercer os direitos descritos na seção 8.
 
 ---
 
-## 4. Permissões Solicitadas no macOS
+## 2. Resumo
 
-- **Automação de Sistema (`AppleEvents`)**: Permissão para ler a URL e título da aba ativa nos navegadores suportados (Safari, Chrome, Brave, Edge). Utilizada exclusivamente para comparação imediata com as regras configuradas pelo usuário.
-- **Privilégios de Administrador (`LaunchDaemon` root)**: Necessários exclusivamente na instalação do `.pkg` para manter a integridade do `/etc/hosts` e dos perfis de sistema contra remoção acidental ou compulsiva.
-
----
-
-## 5. Seus Direitos (LGPD / GDPR) e Exclusão de Dados
-
-Como o monBlock não opera servidores centrais de coleta nem mantém bancos de dados na nuvem, você mantém controle físico e soberano sobre suas informações:
-
-- **Exclusão Local Integral:** A qualquer momento, você pode inspecionar ou eliminar as regras e chaves locais usando o fluxo autorizado de desinstalação com o Ajudante (`uninstall.sh`). A desinstalação purga todos os arquivos de regras, estados e segredos armazenados no macOS.
-- **Ausência de Exclusão Externa e Limitações do Telegram:**
-  - A desinstalação local elimina de forma irreversível 100% dos dados no seu dispositivo.
-  - O monBlock **não faz promessa nem possui viabilidade técnica de apagar cópias de dados retidas por terceiros**: mensagens, notificações de pedidos de liberação (contendo domínios e títulos) e kits de emergência já entregues permanecem retidos no Telegram do Ajudante e nos servidores da Telegram FZ-LLC, conforme as políticas do provedor.
-  - A API oficial do Telegram impede que robôs apaguem mensagens com mais de 48 horas ou forcem a limpeza do histórico de terceiros. Para eliminar integralmente o histórico da conversa, cabe ao próprio Ajudante acionar a opção nativa **"Excluir conversa"** em seu aplicativo do Telegram.
+- O monBlock funciona no seu computador. **O projeto não tem servidores próprios**, não usa analytics, telemetria nem relatórios de falha.
+- A avaliação das páginas que você visita é feita **localmente**. A URL e o título das abas não são enviados a ninguém só por você navegar.
+- Alguns dados **saem do seu computador** em situações específicas, para três serviços de terceiros:
+  1. **Telegram**, quando você e o seu Ajudante usam o pareamento, pedidos de liberação, alertas e comandos;
+  2. **Cloudflare**, para o DNS família dos navegadores, enquanto a categoria Adulto estiver ligada;
+  3. **GitHub**, para verificar e baixar atualizações.
+- Esses serviços tratam os dados conforme as políticas deles. O monBlock não consegue apagar o que já foi enviado a eles.
 
 ---
 
-## 6. Tratamento de Dados de Menores (Crianças e Adolescentes — Art. 14 da LGPD)
+## 3. Dados tratados no seu computador
 
-- **Não é uma Solução de Controle Parental:** O monBlock é um utilitário de autocontrole assistivo voltado ao público adulto ou sob compromisso consciente. O aplicativo **não deve ser considerado como solução homologada, pronta ou auditada de controle parental infantil**.
-- **Alerta sobre Compartilhamento de Dados com o Ajudante:** Caso o software seja utilizado em dispositivos operados por menores de 18 anos, pais ou responsáveis legais devem estar cientes de que pedidos de desbloqueio transmitem diretamente ao chat do Ajudante no Telegram o nome do domínio e o título da aba em que o bloqueio ocorreu.
-- **Adequação Regulatória Pendente:** Os mecanismos específicos de consentimento parental estrito, governança qualificada e salvaguardas formais exigidas pelo Art. 14 da LGPD e pelo Estatuto da Criança e do Adolescente (ECA) estão em fase de mapeamento de produto, permanecendo a adequação específica para proteção infantil **pendente e em desenvolvimento**.
+| Dado | Para quê | Onde fica (Windows) | Onde fica (macOS) | Proteção |
+| :-- | :-- | :-- | :-- | :-- |
+| Regras de bloqueio (categorias, sites, palavras-chave, liberações temporárias) | Aplicar o bloqueio | `%ProgramData%\monBlock\` | `/Library/Application Support/monBlock/`, `/var/db/monblock/`, `/var/run/monblock/` | Cofres cifrados (AES-256-GCM), acesso restrito ao sistema/administradores |
+| Credenciais do Ajudante (hash da senha, chave de verificação) e token do bot do Telegram | Autorizar mudanças e falar com o Telegram | `%ProgramData%\monBlock\` | Pastas de sistema do monBlock | Cofres cifrados; a senha não é guardada em texto |
+| Códigos de emergência | Recuperação sem o Ajudante | Só o **hash** dos códigos | Só o **hash** dos códigos | Os códigos em si ficam apenas com o Ajudante |
+| Pedidos de liberação em andamento | Acompanhar a resposta do Ajudante | `%ProgramData%\monBlock\` | Pastas de sistema do monBlock | Pedidos concluídos expiram em menos de 24 horas |
+| URL e título da aba ativa | Verificar se a página deve ser bloqueada | Só em memória | Só em memória | Não gravados em disco nem em log |
+| Registros técnicos (logs) | Diagnosticar falhas | `%ProgramData%\monBlock\logs\` (rotação: até 5 arquivos de 1 MB) | `/var/log/monblockd.log` e `/tmp/monblock-watcher.log` (sem rotação própria) | Acesso restrito no Windows; no macOS, conforme as permissões do sistema |
+| Instalador baixado pela atualização | Instalar a nova versão | Pasta temporária do sistema | Pasta temporária do sistema | Verificado por SHA-256 antes de abrir |
+
+**Retenção.** Não existe um prazo geral de exclusão para as regras e credenciais: elas ficam enquanto o monBlock estiver instalado. O instalador baixado por uma atualização bem-sucedida **permanece na pasta temporária** até o sistema ou você apagá-lo. Os logs do macOS seguem as regras de limpeza do próprio sistema, e não confirmamos um prazo.
+
+**Alterações no sistema.** Para proteger você, o monBlock altera o arquivo `hosts`, as políticas dos navegadores suportados e, com a categoria Adulto, a configuração de DNS desses navegadores. Essas alterações são desfeitas na desinstalação autorizada.
 
 ---
 
-## 7. Contato e Responsabilidade
+## 4. Dados enviados a terceiros
 
-O código do monBlock é auditável e de código aberto. Dúvidas ou sugestões sobre práticas de privacidade podem ser encaminhadas através do repositório oficial do projeto.
+### 4.1 Telegram (Telegram Bot API, `api.telegram.org`)
+
+Só acontece depois que você configura um bot do Telegram e pareia um Ajudante. O monBlock fala direto com o Telegram, sem servidor intermediário do projeto, mas **o Telegram recebe e guarda essas mensagens**.
+
+| Situação | O que é enviado ao chat do Ajudante |
+| :-- | :-- |
+| Convite de pareamento | Nome do Ajudante e, se informado, o nome do computador |
+| Kit de emergência | 5 códigos de recuperação de uso único, em texto |
+| Pedido de liberação | Domínio, **endereço completo da página**, título da aba (até 120 caracteres, com e-mails ocultados), regra que bloqueou, motivo que você digitou (até 500 caracteres), tempo pedido e código de desafio |
+| Alertas de proteção | Períodos em que o monBlock ficou inativo, se o serviço foi parado, alterações indevidas nas regras ou nos cofres, início da espera de 72 horas para desinstalar e lembretes a cada 24 horas |
+| Comandos do Ajudante (`/status`, `/bloquear`, `/liberar`, `/revogar`) | Sites e estado das regras pedidos pelo Ajudante |
+
+Para receber as respostas do Ajudante, o monBlock consulta o Telegram periodicamente usando o token do bot.
+
+Esta versão **não envia capturas de tela** ao Telegram.
+
+O Telegram é um serviço de terceiro, que pode processar dados fora do Brasil. Política do provedor: <https://telegram.org/privacy>. O bot usado é **seu**, criado por você no @BotFather; o projeto monBlock não opera nem tem acesso a ele.
+
+### 4.2 Cloudflare (DNS família)
+
+Enquanto a categoria **Adulto** estiver ligada (ela vem ligada de fábrica), o monBlock configura os navegadores Chrome, Edge, Brave, Chromium, Vivaldi, Dia, Arc e Firefox para usar o **Cloudflare for Families** (`family.cloudflare-dns.com`) como DNS seguro.
+
+- **O que isso significa:** os **nomes dos sites** que esses navegadores acessam e o **seu endereço IP** são enviados à Cloudflare para resolver os endereços e filtrar conteúdo adulto. O monBlock também ativa a Pesquisa Segura do Google.
+- **Quem trata os dados:** a Cloudflare, conforme a política dela. O monBlock não recebe esses dados. Políticas do provedor: <https://www.cloudflare.com/privacypolicy/> e <https://developers.cloudflare.com/1.1.1.1/privacy/public-dns-resolver/>.
+- **Como desligar:** desligando a categoria Adulto, o que exige a autorização do Ajudante.
+- A Cloudflare pode processar dados fora do Brasil.
+
+### 4.3 GitHub (atualizações)
+
+- **Ao abrir o aplicativo**, o monBlock consulta a API pública do GitHub (`api.github.com/repos/mat-dgruber/monBlock/releases/latest`) para saber se há uma versão nova. A requisição informa a versão instalada (`User-Agent: monBlock/<versão>`) e, como qualquer acesso à internet, revela o seu endereço IP ao GitHub. Política do provedor: <https://docs.github.com/pt/site-policy/privacy-policies/github-general-privacy-statement>.
+- **O download só acontece se você pedir.** O monBlock baixa o instalador da sua plataforma (`.exe` no Windows, `.pkg` no macOS) e confere o SHA-256 publicado na release. Se o SHA-256 faltar ou não bater, o download é recusado e o instalador não é aberto.
+- O SHA-256 **verifica a integridade do arquivo**: detecta download corrompido ou incompleto. Como ele vem da mesma release do instalador, **não é uma assinatura** e não prova sozinho a origem do arquivo.
+
+---
+
+## 5. Bases legais
+
+| Tratamento | Base legal (LGPD, art. 7º) |
+| :-- | :-- |
+| Regras, bloqueio, Camada 3, DNS família e cofres locais | Execução do serviço que você pediu ao instalar (inciso V) |
+| Telegram: seus pedidos e alertas ao Ajudante | Execução do serviço que você configurou (inciso V) |
+| Telegram: nome e chat do Ajudante | Consentimento do Ajudante, dado ao aceitar o convite (inciso I) |
+| Verificação de atualizações e logs técnicos | Legítimo interesse em manter o software seguro e funcionando (inciso IX) |
+
+O monBlock é distribuído para o Brasil. O GDPR europeu só se aplica se houver oferta dirigida a pessoas na União Europeia, o que não é o caso hoje.
+
+---
+
+## 6. Segurança
+
+- Regras e credenciais ficam em cofres cifrados, com chave por instalação, acessíveis apenas ao serviço do monBlock e a administradores.
+- No Windows, o aplicativo só conversa com o serviço por um canal autenticado e cifrado.
+- A senha do Ajudante não é guardada em texto, e as tentativas de senha são limitadas.
+
+Nenhum sistema é invulnerável. **Um administrador do computador pode desligar o monBlock e ler os arquivos locais.** Por isso recomendamos usar uma conta padrão (sem administrador) no dia a dia.
+
+---
+
+## 7. Desinstalação e exclusão
+
+- A **desinstalação autorizada** (com o Ajudante ou após a espera de 72 horas) remove os arquivos e serviços do monBlock nos caminhos listados na seção 3 e desfaz as alterações no `hosts`, nas políticas e no DNS dos navegadores. O conteúdo que você mesmo acrescentou ao `hosts` é preservado.
+- Ela **não garante** a remoção de backups do sistema, de cópias feitas por outros programas, de instaladores deixados na pasta temporária nem de logs fora desses caminhos.
+- **Dados enviados a terceiros não são apagados** pela desinstalação. As mensagens já entregues continuam no Telegram do Ajudante e nos servidores do Telegram. Para removê-las, o Ajudante pode apagar a conversa no próprio Telegram. Os dados recebidos pela Cloudflare e pelo GitHub seguem as políticas desses provedores.
+
+---
+
+## 8. Seus direitos
+
+Você pode, nos termos da Lei Geral de Proteção de Dados (Lei nº 13.709/2018):
+
+- confirmar se tratamos dados seus e acessá-los;
+- corrigir dados incompletos ou errados;
+- pedir anonimização, bloqueio ou eliminação de dados desnecessários;
+- pedir informação sobre com quem compartilhamos dados;
+- revogar consentimento, quando ele for a base do tratamento;
+- reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
+
+Como os dados ficam no seu computador, muitas dessas ações você faz direto no aplicativo ou pela desinstalação. Para o resto, use o canal da seção 1. Sobre os dados guardados pelo Telegram, pela Cloudflare ou pelo GitHub, fale também com esses provedores.
+
+---
+
+## 9. Crianças e adolescentes
+
+O monBlock é feito para **adultos**. Ele **não é** uma solução de controle parental pronta, homologada ou auditada.
+
+Se um adulto responsável instalar o monBlock no computador de um menor:
+
+- ele deve configurar o aplicativo diretamente no computador, e não há gestão remota;
+- o menor deve receber uma explicação adequada à idade sobre o que é bloqueado e sobre o que é enviado ao Ajudante;
+- o Ajudante deve ser um adulto responsável;
+- os pedidos de liberação enviam ao Telegram do Ajudante o endereço e o título das páginas (seção 4.1).
+
+Os requisitos específicos do art. 14 da LGPD e do Estatuto da Criança e do Adolescente ainda não foram avaliados para esse uso.
+
+---
+
+## 10. Mudanças nesta Política
+
+Mudanças relevantes serão publicadas com nova data e versão, e avisadas nas notas da versão no GitHub Releases (<https://github.com/mat-dgruber/monBlock/releases>). A versão vigente fica sempre em <https://github.com/mat-dgruber/monBlock/blob/main/docs/legal/privacy-policy.md>. Quando a lei exigir, pediremos o seu consentimento de novo.

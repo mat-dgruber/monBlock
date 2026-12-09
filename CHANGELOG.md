@@ -6,6 +6,28 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Alterado
+- Logo da CCAT como ícone do app no macOS (`packaging/macos/monBlock.icns`, o Windows já usava `monblock.ico`) e no topo do README.
+
+## [0.13.0] - 2026-12-09
+### Segurança
+- **Atualizações autenticadas (ADR-0020).** O app só oferece uma versão nova se a release trouxer `monBlock-<versão>.manifest.json` assinado em Ed25519 pela chave de releases do autor, que fica no 1Password e não no GitHub. O SHA-256 do instalador vem desse manifesto; o `.sha256` e as notas da release deixam de valer para o app. Antes, quem controlasse a release trocava instalador e hash juntos.
+  - O manifesto precisa ser da mesma versão da tag (sem reaproveitar manifesto antigo) e ter no máximo 64 KB.
+  - Removido o `allowUnverified` do download.
+
+### Adicionado
+- `scripts/release-sign.mjs`: gera a chave (`keygen`, privada direto para o 1Password) e assina o manifesto (`sign`).
+- Assinatura de plataforma opcional no build: `MONBLOCK_SIGN_CMD` (Authenticode do monblockd, app, Setup e desinstalador no Windows) e `MONBLOCK_NOTARY_PROFILE` (notarização no macOS; Developer ID passa a usar hardened runtime + timestamp).
+
+### Alterado
+- **Política de Privacidade e Termos de Uso 2.0**, alinhados ao produto real da 0.12.0:
+  - terceiros listados com o que recebem e quando: Telegram, Cloudflare (DNS família) e GitHub;
+  - caminhos, logs e desinstalação para Windows e macOS;
+  - licença proprietária e gratuita (o texto antigo dizia "código aberto"), contato de privacidade, bases legais da LGPD e foro do domicílio do usuário;
+  - aviso de mudanças pelas notas da release.
+- Tela "Privacidade e Termos" do app resume os mesmos pontos e mostra o endereço dos documentos completos.
+- README: seção de privacidade com tabela de terceiros e nova seção de licença.
+
 ## [0.12.0] - 2026-11-29
 ### Segurança
 - **Windows, canal autenticado e cifrado entre o app e o daemon (ADR-0019, B2 do review de 2026-11-29).** Um usuário comum conseguia criar outra instância do pipe `\\.\pipe\monblockd` e se passar pelo daemon (ler a senha do Ajudante, responder um estado falso). Agora o app só conversa por canal X25519 + Ed25519 + AES-256-GCM, provado com a chave do daemon instalada em `{app}\daemon.pub`. Um relay no meio só vê texto cifrado.

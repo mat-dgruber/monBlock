@@ -7,7 +7,6 @@ import {
   compareSemver,
   checkForAppUpdates,
   downloadAppUpdate,
-  extractSha256FromText,
 } from '../../src/main/updater.js';
 
 describe('AppUpdater (src/main/updater.ts)', () => {
@@ -32,207 +31,123 @@ describe('AppUpdater (src/main/updater.ts)', () => {
     });
   });
 
-  describe('extractSha256FromText', () => {
-    const HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  describe('checkForAppUpdates com manifesto assinado (ADR-0020)', () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const PUB = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const HASH = 'a'.repeat(64);
+    const SETUP = 'monBlock-Setup-0.13.0.exe';
+    const base = 'https://github.com/test/repo/releases/download/v0.13.0/';
 
-    it('extrai hash em formato GNU (shasum -a 256)', () => {
-      const text = `${HASH}  monblock.pkg\n1111111111111111111111111111111111111111111111111111111111111111  outro.pkg`;
-      expect(extractSha256FromText(text, 'monblock.pkg')).toBe(HASH);
-      expect(extractSha256FromText(text, 'outro.pkg')).toBe('1111111111111111111111111111111111111111111111111111111111111111');
-      expect(extractSha256FromText(text, 'inexistente.pkg')).toBeUndefined();
-    });
-
-    it('extrai hash em formato BSD (openssl dgst)', () => {
-      const text = `SHA256 (monblock.pkg) = ${HASH}`;
-      expect(extractSha256FromText(text, 'monblock.pkg')).toBe(HASH);
-    });
-
-    it('extrai hash único isolado em arquivo .sha256', () => {
-      expect(extractSha256FromText(`  ${HASH}  \n`)).toBe(HASH);
-    });
-
-    it('extrai hash com label em markdown/body', () => {
-      const text = `### Release v0.9.0\nSHA256: ${HASH}\nDownload below`;
-      expect(extractSha256FromText(text, 'monblock.pkg')).toBe(HASH);
-    });
-  });
-
-  describe('checkForAppUpdates', () => {
-    it('deve identificar nova versão disponível e resolver SHA-256 via checksums.txt', async () => {
-      const HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-      // Arrange
-      const mockFetch = vi.fn(async (url: string) => {
-        if (url.endsWith('/checksums.txt')) {
-          return {
-            ok: true,
-            status: 200,
-            text: async () => `${HASH}  monblockd.pkg\n`,
-          } as any;
-        }
+    const signedRelease = (opts: {
+      manifest?: object;
+      signWith?: crypto.KeyObject;
+      tamper?: boolean;
+      assets?: string[];
+      body?: string;
+      oversized?: boolean;
+    } = {}) => {
+      const manifest = Buffer.from(
+        opts.oversized
+          ? 'x'.repeat(70_000)
+          : JSON.stringify(opts.manifest ?? { schema: 1, version: '0.13.0', files: [{ name: SETUP, sha256: HASH }] })
+      );
+      const sig = crypto.sign(null, manifest, opts.signWith ?? privateKey);
+      if (opts.tamper) manifest[manifest.length - 2] ^= 1;
+      const assets = opts.assets ?? [SETUP, `${SETUP}.sha256`, 'monBlock-0.13.0.manifest.json', 'monBlock-0.13.0.manifest.json.sig'];
+      const bin = (b: Buffer) => ({ ok: true, status: 200, arrayBuffer: async () => b, text: async () => b.toString() });
+      return vi.fn(async (url: string) => {
+        if (url.endsWith('.manifest.json')) return bin(manifest) as any;
+        if (url.endsWith('.manifest.json.sig')) return bin(Buffer.from(sig.toString('base64'))) as any;
+        if (url.endsWith('.sha256')) return bin(Buffer.from(`${'b'.repeat(64)}  ${SETUP}\n`)) as any;
         return {
           ok: true,
           status: 200,
           json: async () => ({
-            tag_name: 'v0.9.0',
-            body: 'Novidades da versão 0.9.0',
-            assets: [
-              {
-                name: 'monblockd.pkg',
-                browser_download_url: 'https://github.com/org/repo/releases/download/v0.9.0/monblockd.pkg',
-              },
-              {
-                name: 'checksums.txt',
-                browser_download_url: 'https://github.com/org/repo/releases/download/v0.9.0/checksums.txt',
-              },
-            ],
+            tag_name: 'v0.13.0',
+            body: opts.body ?? 'Notas',
+            assets: assets.map((name) => ({ name, browser_download_url: base + name })),
           }),
         } as any;
       });
+    };
 
-      // Act
-      const result = await checkForAppUpdates({
-        currentVersion: '0.8.1',
-        repo: 'test/repo',
-        fetchFn: mockFetch as unknown as typeof fetch,
-        platform: 'darwin',
-      });
+    const check = (fetchFn: ReturnType<typeof signedRelease>, platform: NodeJS.Platform = 'win32') =>
+      checkForAppUpdates({ currentVersion: '0.12.0', repo: 'test/repo', platform, publicKey: PUB, fetchFn: fetchFn as unknown as typeof fetch });
 
-      // Assert
-      expect(result.hasUpdate).toBe(true);
-      expect(result.latestVersion).toBe('0.9.0');
-      expect(result.installerUrl).toBe('https://github.com/org/repo/releases/download/v0.9.0/monblockd.pkg');
-      expect(result.sha256).toBe(HASH);
-      expect(result.releaseNotes).toBe('Novidades da versão 0.9.0');
-    });
-
-    it('não deve apontar update se a versão remota for menor ou igual à atual', async () => {
+    it('usa o hash do manifesto assinado e ignora o .sha256 e as notas', async () => {
       // Arrange
-      const mockFetch = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          tag_name: 'v0.8.1',
-          assets: [],
-        }),
-      });
+      const fetchFn = signedRelease({ body: `SHA256: ${'c'.repeat(64)}` });
 
       // Act
-      const result = await checkForAppUpdates({
-        currentVersion: '0.8.1',
-        repo: 'test/repo',
-        fetchFn: mockFetch as unknown as typeof fetch,
-        platform: 'darwin',
-      });
-
-      // Assert
-      expect(result.hasUpdate).toBe(false);
-      expect(result.latestVersion).toBe('0.8.1');
-    });
-
-    it('deve extrair SHA-256 a partir do corpo da release (fallback)', async () => {
-      const HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-      const mockFetch = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          tag_name: 'v0.9.5',
-          body: `Instalação do monBlock.\nSHA256: ${HASH}`,
-          assets: [
-            {
-              name: 'monblockd.pkg',
-              browser_download_url: 'https://github.com/org/repo/releases/download/v0.9.5/monblockd.pkg',
-            },
-          ],
-        }),
-      });
-
-      const result = await checkForAppUpdates({
-        currentVersion: '0.8.1',
-        repo: 'test/repo',
-        fetchFn: mockFetch as unknown as typeof fetch,
-        platform: 'darwin',
-      });
-
-      expect(result.hasUpdate).toBe(true);
-      expect(result.sha256).toBe(HASH);
-    });
-
-    it('deve degradar graciosamente se houver falha de rede ou HTTP 403 rate-limit', async () => {
-      // Arrange
-      const mockFetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 403,
-        statusText: 'rate limit exceeded',
-      });
-
-      // Act
-      const result = await checkForAppUpdates({
-        currentVersion: '0.8.1',
-        fetchFn: mockFetch as unknown as typeof fetch,
-      });
-
-      // Assert
-      expect(result.hasUpdate).toBe(false);
-      expect(result.error).toContain('403');
-    });
-  });
-
-  describe('checkForAppUpdates por plataforma (W16)', () => {
-    const HASH = 'a'.repeat(64);
-    const release = (assets: string[]) =>
-      vi.fn(async (url: string) =>
-        url.endsWith('.sha256')
-          ? ({ ok: true, status: 200, text: async () => `${HASH}  monBlock-Setup-0.10.0.exe
-` } as any)
-          : ({
-              ok: true,
-              status: 200,
-              json: async () => ({
-                tag_name: 'v0.10.0',
-                assets: assets.map((name) => ({ name, browser_download_url: `https://github.com/test/repo/releases/download/v0.10.0/${name}` })),
-              }),
-            } as any)
-      );
-
-    it('no Windows escolhe o monBlock-Setup-*.exe e o hash do .sha256 dele', async () => {
-      // Act
-      const r = await checkForAppUpdates({
-        currentVersion: '0.9.1',
-        repo: 'test/repo',
-        platform: 'win32',
-        fetchFn: release(['monblockd.pkg', 'monBlock-Setup-0.10.0.exe', 'monBlock-Setup-0.10.0.exe.sha256']) as unknown as typeof fetch,
-      });
-
-      // Assert
-      expect(r.installerUrl).toBe('https://github.com/test/repo/releases/download/v0.10.0/monBlock-Setup-0.10.0.exe');
-      expect(r.sha256).toBe(HASH);
-    });
-
-    it('no macOS continua escolhendo o .pkg', async () => {
-      // Act
-      const r = await checkForAppUpdates({
-        currentVersion: '0.9.1',
-        repo: 'test/repo',
-        platform: 'darwin',
-        fetchFn: release(['monBlock-Setup-0.10.0.exe', 'monblockd.pkg']) as unknown as typeof fetch,
-      });
-
-      // Assert
-      expect(r.installerUrl).toMatch(/monblockd.pkg$/);
-    });
-
-    it('release sem instalador da plataforma não oferece arquivo', async () => {
-      // Act
-      const r = await checkForAppUpdates({
-        currentVersion: '0.9.1',
-        repo: 'test/repo',
-        platform: 'win32',
-        fetchFn: release(['monblockd.pkg']) as unknown as typeof fetch,
-      });
+      const r = await check(fetchFn);
 
       // Assert
       expect(r.hasUpdate).toBe(true);
+      expect(r.installerUrl).toBe(base + SETUP);
+      expect(r.sha256).toBe(HASH);
+      expect(r.error).toBeUndefined();
+    });
+
+    it('assinatura adulterada: recusa sem oferecer instalador', async () => {
+      const r = await check(signedRelease({ tamper: true }));
+      expect(r.hasUpdate).toBe(false);
       expect(r.installerUrl).toBeUndefined();
+      expect(r.sha256).toBeUndefined();
+      expect(r.error).toMatch(/assinatura/i);
+    });
+
+    it('chave diferente: recusa', async () => {
+      const other = crypto.generateKeyPairSync('ed25519').privateKey;
+      const r = await check(signedRelease({ signWith: other }));
+      expect(r.hasUpdate).toBe(false);
+      expect(r.error).toMatch(/assinatura/i);
+    });
+
+    it('manifesto de outra versão (replay/downgrade): recusa', async () => {
+      const r = await check(signedRelease({ manifest: { schema: 1, version: '0.11.0', files: [{ name: SETUP, sha256: HASH }] } }));
+      expect(r.hasUpdate).toBe(false);
+      expect(r.error).toMatch(/vers/i);
+    });
+
+    it('instalador fora do manifesto: recusa', async () => {
+      const r = await check(signedRelease({ manifest: { schema: 1, version: '0.13.0', files: [{ name: 'outro.exe', sha256: HASH }] } }));
+      expect(r.hasUpdate).toBe(false);
+      expect(r.installerUrl).toBeUndefined();
+    });
+
+    it('release sem manifesto (versões antigas): recusa', async () => {
+      const r = await check(signedRelease({ assets: [SETUP, `${SETUP}.sha256`] }));
+      expect(r.hasUpdate).toBe(false);
+      expect(r.error).toMatch(/assinatura/i);
+    });
+
+    it('manifesto acima de 64 KB: recusa antes de verificar', async () => {
+      const r = await check(signedRelease({ oversized: true }));
+      expect(r.hasUpdate).toBe(false);
+    });
+
+    it('não aponta update se a versão remota for menor ou igual à atual', async () => {
+      const r = await checkForAppUpdates({
+        currentVersion: '0.13.0',
+        repo: 'test/repo',
+        platform: 'win32',
+        publicKey: PUB,
+        fetchFn: signedRelease() as unknown as typeof fetch,
+      });
+      expect(r.hasUpdate).toBe(false);
+      expect(r.latestVersion).toBe('0.13.0');
+    });
+
+    it('release sem instalador da plataforma não oferece arquivo', async () => {
+      const r = await check(signedRelease(), 'darwin');
+      expect(r.installerUrl).toBeUndefined();
+    });
+
+    it('degrada graciosamente em HTTP 403 (rate limit)', async () => {
+      const fetchFn = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: 'rate limit exceeded' });
+      const r = await checkForAppUpdates({ currentVersion: '0.12.0', fetchFn: fetchFn as unknown as typeof fetch });
+      expect(r.hasUpdate).toBe(false);
+      expect(r.error).toContain('403');
     });
   });
 
@@ -309,24 +224,5 @@ describe('AppUpdater (src/main/updater.ts)', () => {
       expect(result.error).toContain('Fail-Closed');
     });
 
-    it('permite download sem hash apenas quando allowUnverified for explicitamente true', async () => {
-      const payloadContent = Buffer.from('conteudo-sem-hash');
-      const mockFetch = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        headers: new Headers({ 'content-length': String(payloadContent.length) }),
-        arrayBuffer: async () => payloadContent.buffer,
-      });
-
-      const result = await downloadAppUpdate({
-        installerUrl: 'https://example.com/monblockd.pkg',
-        allowUnverified: true,
-        targetDir: tempDir,
-        fetchFn: mockFetch as unknown as typeof fetch,
-      });
-
-      expect(result.success).toBe(true);
-      expect(result.installerPath).toBeDefined();
-    });
   });
 });

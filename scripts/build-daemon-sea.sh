@@ -35,7 +35,9 @@ for ARCH in arm64 x86_64; do
     --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 --macho-segment-name NODE_SEA
   ENT=packaging/macos/monblockd.entitlements
   [ "$ARCH" = x86_64 ] && ENT=packaging/macos/monblockd-x86_64.entitlements
-  codesign --force --sign "$SIGN_ID" --options runtime --timestamp=none --entitlements "$ENT" "$BIN"
+  TS=--timestamp=none
+  [ "$SIGN_ID" != - ] && TS=--timestamp  # Developer ID: timestamp exigido pela notarização (ADR-0020)
+  codesign --force --sign "$SIGN_ID" --options runtime "$TS" --entitlements "$ENT" "$BIN"
   SLICES="$SLICES $BIN"
 done
 

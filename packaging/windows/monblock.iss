@@ -33,6 +33,11 @@ WizardStyle=modern
 CloseApplications=force
 RestartApplications=no
 SetupLogging=yes
+#ifdef Sign
+; ADR-0020: /Smonblock=<cmd> vem do build-windows-setup.ps1 quando MONBLOCK_SIGN_CMD existe.
+SignTool=monblock
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"

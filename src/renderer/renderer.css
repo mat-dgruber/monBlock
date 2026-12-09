@@ -1041,6 +1041,7 @@ dialog#updateDialog::backdrop {
   font-size: var(--text-sm);
   line-height: 1.5;
 }
+.legal-dialog-body code { overflow-wrap: anywhere; user-select: text; }
 .legal-bullet-list {
   padding-left: 1.25rem;
   display: flex;
