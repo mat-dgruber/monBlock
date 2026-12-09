@@ -5,6 +5,8 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [SemVer 2.0.0](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+
+## [0.13.0] - 2026-12-09
 ### Segurança
 - **Atualizações autenticadas (ADR-0020).** O app só oferece uma versão nova se a release trouxer `monBlock-<versão>.manifest.json` assinado em Ed25519 pela chave de releases do autor, que fica no 1Password e não no GitHub. O SHA-256 do instalador vem desse manifesto; o `.sha256` e as notas da release deixam de valer para o app. Antes, quem controlasse a release trocava instalador e hash juntos.
   - O manifesto precisa ser da mesma versão da tag (sem reaproveitar manifesto antigo) e ter no máximo 64 KB.

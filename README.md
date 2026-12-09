@@ -5,7 +5,7 @@
 **Bloqueador de sites com prestação de contas para Windows e macOS**
 
 [![CI Pipeline](https://github.com/mat-dgruber/monBlock/actions/workflows/ci.yml/badge.svg)](https://github.com/mat-dgruber/monBlock/actions/workflows/ci.yml)
-[![Versão](https://img.shields.io/badge/Versão-0.12.0%20(pré--release)-orange.svg)](https://github.com/mat-dgruber/monBlock/releases/tag/v0.12.0)
+[![Versão](https://img.shields.io/badge/Versão-0.13.0-green.svg)](https://github.com/mat-dgruber/monBlock/releases/tag/v0.13.0)
 [![Windows](https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20(x64)-0078D4.svg?logo=windows&logoColor=white)](#-instalação-no-windows)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20(Universal)-000000.svg?logo=apple&logoColor=white)](#-instalação-no-macos)
 [![Linux](https://img.shields.io/badge/Linux-experimental-lightgrey.svg?logo=linux&logoColor=white)](#-linux-experimental)
@@ -52,7 +52,7 @@ A maioria dos bloqueadores falha no momento de impulso: dá para desligar a exte
 3. **O Ajudante fica sabendo.** Pedidos de desbloqueio, adulteração de arquivos, serviço parado e a espera de 72 h para desinstalar geram aviso no Telegram do Ajudante.
 
 > [!IMPORTANT]
-> **Pré-release.** A versão atual (0.12.0) é uma pré-release, publicada só para Windows. O macOS funciona compilando do código-fonte ou pelos artefatos do CI. O instalador do Windows ainda não tem assinatura Authenticode.
+> **Versão 0.13.0 (estável), para Windows e macOS.** Os instaladores ainda não têm assinatura Authenticode nem Developer ID da Apple: o SmartScreen e o Gatekeeper avisam na primeira abertura (veja como seguir nas seções de instalação). As atualizações pelo app são verificadas por manifesto assinado (ADR-0020).
 
 ---
 
@@ -77,10 +77,10 @@ O monBlock é forte contra impulsos, mas **uma conta de administrador consegue d
 
 ### Passo a passo
 
-1. **Baixe** `monBlock-Setup-0.12.0.exe` na [página da release](https://github.com/mat-dgruber/monBlock/releases/tag/v0.12.0).
+1. **Baixe** `monBlock-Setup-0.13.0.exe` na [página da release](https://github.com/mat-dgruber/monBlock/releases/tag/v0.13.0).
 2. **Confira o SHA-256** no PowerShell (o valor esperado está na página da release e no arquivo `.sha256`):
    ```powershell
-   (Get-FileHash .\monBlock-Setup-0.12.0.exe -Algorithm SHA256).Hash
+   (Get-FileHash .\monBlock-Setup-0.13.0.exe -Algorithm SHA256).Hash
    ```
 3. **Feche os navegadores.**
 4. **Execute o instalador.** O SmartScreen avisa porque o arquivo não é assinado: clique em **Mais informações** e depois em **Executar assim mesmo**. Aceite o UAC.
@@ -112,7 +112,7 @@ Não há entrada em "Aplicativos instalados": a remoção só acontece pela [des
 
 ### De onde vêm os pacotes
 
-Ainda não há release para macOS. Use uma destas opções:
+Baixe da [página da release](https://github.com/mat-dgruber/monBlock/releases/latest) o `monblockd.pkg` (o serviço) e o `monBlock-app.zip` (o app), e confira os SHA-256 publicados. Alternativas:
 
 - **Artefatos do CI:** na aba [Actions](https://github.com/mat-dgruber/monBlock/actions), abra a última execução verde da `main` e baixe `monblockd-pkg` (o serviço) e `monBlock-app` (o app).
 - **Compilar:** veja o [Guia do desenvolvedor](#-guia-do-desenvolvedor) (`npm run build:pkg` e `npm run build:app`).

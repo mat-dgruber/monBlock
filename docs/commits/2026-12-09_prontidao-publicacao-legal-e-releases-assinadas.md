@@ -80,7 +80,7 @@ graph LR
 
 ## 6. Pendências
 
-- Bump para 0.13.0 e primeira release **estável** com o manifesto anexado. A 0.12.0 instalada não recebe essa versão pelo app: a primeira atualização é manual.
+- Bump para 0.13.0 e primeira release **estável** com o manifesto anexado. A 0.12.0 instalada recebe a 0.13.0 pelo updater antigo (confia no `.sha256` da release); da 0.13.0 em diante vale o manifesto assinado. Por isso o `.sha256` continua anexado.
 - Authenticode e Apple Developer ID adiados (custo). O SmartScreen e o Gatekeeper vão avisar.
 - Revisão dos documentos legais por advogado, adiada pelo autor.
 - Matriz de testes manuais em VM limpa (relatório de prontidão).
