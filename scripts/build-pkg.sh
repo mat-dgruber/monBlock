@@ -40,4 +40,9 @@ if [ -n "${MONBLOCK_INSTALLER_ID:-}" ]; then
 else
   productbuild "$@" build/monblockd.pkg
 fi
+# Notarização (ADR-0020): perfil criado uma vez com `xcrun notarytool store-credentials <perfil>`.
+if [ -n "${MONBLOCK_NOTARY_PROFILE:-}" ]; then
+  xcrun notarytool submit build/monblockd.pkg --keychain-profile "$MONBLOCK_NOTARY_PROFILE" --wait
+  xcrun stapler staple build/monblockd.pkg
+fi
 echo "ok: build/monblockd.pkg ($VERSION)"

@@ -38,6 +38,17 @@ plutil -replace NSAppleEventsUsageDescription -string "O monBlock lê o endereç
 
 xattr -cr "$APP" 2>/dev/null || true
 # ponytail: --deep serve ao ad-hoc; release com Developer ID assina de dentro para fora + notarização.
-codesign --force --deep --sign "${MONBLOCK_CODESIGN_ID:--}" "$APP"
+if [ -n "${MONBLOCK_CODESIGN_ID:-}" ]; then
+  # Developer ID: hardened runtime + timestamp, exigidos pela notarização (ADR-0020).
+  codesign --force --deep --options runtime --timestamp --sign "$MONBLOCK_CODESIGN_ID" "$APP"
+else
+  codesign --force --deep --sign - "$APP"
+fi
 codesign --verify --deep --strict "$APP"
+if [ -n "${MONBLOCK_NOTARY_PROFILE:-}" ]; then
+  ditto -c -k --keepParent "$APP" build/monBlock-notarize.zip
+  xcrun notarytool submit build/monBlock-notarize.zip --keychain-profile "$MONBLOCK_NOTARY_PROFILE" --wait
+  xcrun stapler staple "$APP"
+  rm -f build/monBlock-notarize.zip
+fi
 echo "ok: $APP ($VERSION)"
