@@ -904,25 +904,30 @@
       </div>
 
       <div class="legal-dialog-body" id="legalPrivacyPanel" role="tabpanel" aria-labelledby="tabPrivacyBtn">
-        <h3>Privacidade por Padrão e Custódia Local</h3>
-        <p>O monBlock opera sob o princípio de <strong>Privacy by Design</strong>: todo o processamento de regras e inspeção de abas é 100% local em memória.</p>
+        <h3>Seus dados ficam no seu computador</h3>
+        <p>O monBlock não tem servidores próprios nem usa telemetria. As páginas que você visita são verificadas aqui, sem histórico gravado.</p>
         <ul class="legal-bullet-list">
-          <li><strong>Zero Coleta Externa:</strong> Não há telemetria, rastreamento comportamental nem servidores proprietários em nuvem.</li>
-          <li><strong>Inspeção em Memória:</strong> URLs e títulos são comparados em tempo real e descartados imediatamente, sem gravação de histórico.</li>
-          <li><strong>Cofre Local Seguro:</strong> Credenciais do Telegram e chaves criptográficas ficam no cofre seguro com chave de hardware (Keychain/macOS).</li>
+          <li><strong>Telegram:</strong> com um Ajudante pareado, ele recebe pelo Telegram os pedidos de liberação (endereço e título da página, motivo e regra), os alertas de proteção e os códigos de emergência.</li>
+          <li><strong>Cloudflare:</strong> com a categoria Adulto ligada, os navegadores usam o DNS família da Cloudflare, que recebe os nomes dos sites acessados e o seu IP.</li>
+          <li><strong>GitHub:</strong> ao abrir, o app verifica se há atualização. O download só acontece se você pedir.</li>
+          <li><strong>Cofres cifrados:</strong> regras e credenciais ficam cifradas, acessíveis só ao serviço do monBlock e a administradores.</li>
         </ul>
-        <p class="ccat-field-hint">Documento completo disponível em <code>docs/legal/privacy-policy.md</code> no repositório.</p>
+        <p class="ccat-field-hint">A desinstalação não apaga o que já foi enviado ao Telegram, à Cloudflare ou ao GitHub.</p>
+        <!-- ponytail: URL como texto selecionável; o renderer não abre links externos (setWindowOpenHandler nega). -->
+        <p class="ccat-field-hint">Política completa: <code>github.com/mat-dgruber/monBlock/blob/main/docs/legal/privacy-policy.md</code> · Contato: <code>matheus.gruber123@gmail.com</code></p>
       </div>
 
       <div class="legal-dialog-body" id="legalTermsPanel" role="tabpanel" aria-labelledby="tabTermsBtn" hidden>
-        <h3>Compromisso Compartilhado e Catraca Unidirecional</h3>
-        <p>O monBlock é uma ferramenta de tecnologia assistiva de autocontrole baseada no compromisso mútuo (CCAT).</p>
+        <h3>Compromisso com a ajuda de alguém de confiança</h3>
+        <p>O monBlock ajuda você a cumprir um compromisso pessoal, com um Ajudante (CCAT). Ele é feito para adultos e não substitui tratamento profissional.</p>
         <ul class="legal-bullet-list">
-          <li><strong>Catraca Estrita:</strong> Regras ativadas só podem ser afrouxadas com autorização do Ajudante ou pelo Kit de Emergência.</li>
-          <li><strong>Cooldown de 72 Horas:</strong> A liberação sem Ajudante exige intencionalmente 72h de reflexão para proteção contra impulsos.</li>
-          <li><strong>Sem Monitoramento Secreto:</strong> O aplicativo não é spyware; seu uso requer consentimento pleno do usuário do computador.</li>
+          <li><strong>Catraca:</strong> endurecer as regras é livre; afrouxar exige o Ajudante ou um código de emergência.</li>
+          <li><strong>Espera de 72 horas:</strong> desinstalar sem o Ajudante exige 72 horas, e ele é avisado.</li>
+          <li><strong>Mudanças no sistema:</strong> o serviço roda com privilégio de administrador e altera o hosts, as políticas e o DNS dos navegadores.</li>
+          <li><strong>Limites:</strong> um administrador do computador consegue desligar o monBlock. Use uma conta padrão no dia a dia.</li>
+          <li><strong>Sem vigilância secreta:</strong> use só com o conhecimento de quem usa o computador.</li>
         </ul>
-        <p class="ccat-field-hint">Documento completo disponível em <code>docs/legal/terms-of-use.md</code> no repositório.</p>
+        <p class="ccat-field-hint">Gratuito e proprietário. Termos completos: <code>github.com/mat-dgruber/monBlock/blob/main/docs/legal/terms-of-use.md</code></p>
       </div>
 
       <div class="dialog-actions">
