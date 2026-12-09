@@ -506,6 +506,7 @@ MONBLOCK_RELEASE_KEY="$(op document get 'monBlock release key')" node scripts/re
 ```
 
 3. Crie a release **estável** `v0.13.0` e anexe os instaladores, os `.sha256`, `monBlock-0.13.0.manifest.json` e o `.sig`. Sem os dois últimos, o app não oferece a atualização.
+4. Inclua nas notas um bloco `SHA-256` com as linhas dos `.sha256` (`<hash>  <arquivo>`). O app da 0.12.0 ainda lê o hash das notas; sem isso, quem estiver nela não recebe a atualização. Pode sair quando ninguém mais estiver na 0.12.0.
 
 A chave pública fica em `src/main/release-key.ts`; ela foi gerada uma vez com `node scripts/release-sign.mjs keygen` (privada direto para o 1Password).
 
