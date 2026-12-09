@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🛡️ monBlock
+<img src="docs/assets/logo.png" alt="Logo do monBlock (CCAT)" width="128" height="128">
+
+# monBlock
 
 **Bloqueador de sites com prestação de contas para Windows e macOS**
 

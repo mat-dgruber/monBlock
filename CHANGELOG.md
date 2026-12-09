@@ -6,6 +6,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Alterado
+- Logo da CCAT como ícone do app no macOS (`packaging/macos/monBlock.icns`, o Windows já usava `monblock.ico`) e no topo do README.
+
 ## [0.13.0] - 2026-12-09
 ### Segurança
 - **Atualizações autenticadas (ADR-0020).** O app só oferece uma versão nova se a release trouxer `monBlock-<versão>.manifest.json` assinado em Ed25519 pela chave de releases do autor, que fica no 1Password e não no GitHub. O SHA-256 do instalador vem desse manifesto; o `.sha256` e as notas da release deixam de valer para o app. Antes, quem controlasse a release trocava instalador e hash juntos.
