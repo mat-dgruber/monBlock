@@ -41,10 +41,25 @@ stateDiagram-v2
     ChallengePending --> UnlockedTemp : Token UNLOCK-15M / UNLOCK-60M validado
     ChallengePending --> ActivePaired : Token UNLOCK-PERMANENT aplica mutação e reativa guarda
     UnlockedTemp --> ActivePaired : Timer expira (15m ou 60m)
-    ActivePaired --> Cooldown72h : Acionamento de Emergência Nível 3 (Perda de Senha + Kit)
-    Cooldown72h --> ActivePaired : Cancelado pelo Usuário ou Ajudante durante as 72h
-    Cooldown72h --> Unpaired : 72 horas concluídas (elapsed >= 72h)
+    ActivePaired --> Cooldown72h : Espera para desinstalar (purpose uninstall) após o ritual
+    Cooldown72h --> ActivePaired : Cancelada pelo Usuário (o Ajudante não tem veto)
+    Cooldown72h --> Unpaired : 72 horas concluídas e desinstalação autorizada
+    ActivePaired --> SwapCooldown72h : Espera de troca (purpose swap) após o ritual
+    SwapCooldown72h --> ActivePaired : Cancelada pelo Usuário
+    SwapCooldown72h --> ActivePaired : 72 horas concluídas e novo Ajudante pareado (sem a senha do anterior)
+    ActivePaired --> ActivePaired : Troca imediata com a senha do Ajudante atual
+    ActivePaired --> Unpaired : Ajudante envia /sair e /sair confirmar (regras continuam travadas)
 ```
+
+### 2.1. Troca de Ajudante e saída do Ajudante (spec `docs/ai/specs/2026-12-10-troca-de-ajudante-design.md`)
+
+*   **RN-SWAP-01 (Motivo da espera):** `CooldownState { startedAtMs, purpose: 'uninstall' | 'swap' | null }`. Estado sem `purpose` (0.13.0 ou anterior) vale como `uninstall`. Só uma espera por vez: pedir a outra devolve `409`; repetir o mesmo motivo é idempotente (mesmo `startedAtMs`). Motivo fora da lista devolve `400`.
+*   **RN-SWAP-02 (O que cada espera libera):** a espera `swap` concluída libera só `INITIATE_PAIRING` e `INITIATE_PAIRING_LINK` sem `currentPartnerPassword`; não libera `PAIR_PARTNER` nem a desinstalação. A espera `uninstall` libera só a desinstalação. Nenhuma espera afrouxa regras. Espera `swap` sem Ajudante pareado devolve `400`.
+*   **RN-SWAP-03 (Cancelar):** `CANCEL_EMERGENCY_COOLDOWN` não exige credencial (cancelar só endurece) e avisa o Ajudante. O Ajudante não tem comando para cancelar: sem veto.
+*   **RN-SWAP-04 (Avisos com motivo):** o aviso inicial e o lembrete de 24 h dizem se a espera é para trocar de Ajudante ou para desinstalar.
+*   **RN-SWAP-05 (Troca concluída):** o Ajudante anterior recebe "Você deixou de ser o Ajudante no monBlock." (melhor esforço, depois de gravar as credenciais novas). Credenciais e kit `REC-*` novos invalidam os antigos; `usedTokens` é preservado; a espera é zerada.
+*   **RN-SWAP-06 (`/sair`):** o Ajudante envia `/sair` e depois `/sair confirmar` em até 10 minutos, do chat pareado. O daemon remove as credenciais (`paired: false`), mantém as regras e a espera em curso, e marca o tombstone com `resigned` (re-parear não exige o mesmo chat nem 72 h).
+*   **RN-SWAP-07 (Ritual no app):** as duas esperas passam por um diálogo de 3 passos (o que acontece, o que fica liberado, frase digitada sem colar). Frases: "Quero trocar meu Ajudante e entendo que ele será avisado" e "Quero desinstalar o monBlock sem meu Ajudante". O serviço não valida a frase: o controle é a espera.
 
 ---
 
@@ -53,7 +68,9 @@ stateDiagram-v2
 | Papel / Perfil | Operação / Ação no Domínio `partner_accountability` | Permissão | Regra de Escopo / Observação |
 | :--- | :--- | :--- | :--- |
 | **Usuário Protegido** | Solicitar desbloqueio ou gerar `challengeCode` | Permitido | Sujeito a deduplicação por `Idempotency-Key` e rate limit |
-| **Usuário Protegido** | Iniciar Cooldown de Emergência de 72h (Nível 3) | Permitido | Mantém bloqueio 100% ativo por 72h e notifica o Ajudante |
+| **Usuário Protegido** | Iniciar espera de 72h (desinstalar ou trocar de Ajudante) | Permitido | Mantém bloqueio 100% ativo por 72h e notifica o Ajudante; uma espera por vez |
+| **Usuário Protegido** | Cancelar a espera de 72h | Exclusivo | Sem credencial; o Ajudante é avisado e não pode cancelar |
+| **Ajudante (Telegram)** | Deixar de ser o Ajudante (`/sair` + `/sair confirmar`) | Exclusivo | Só do chat pareado, confirmação em até 10 min; regras continuam travadas |
 | **Usuário Protegido** | Reduzir proteção sem token/senha do Ajudante | **Negado (`403`)** | Bloqueado por `canMutateProtectionRule()` |
 | **Ajudante (Telegram / Senha)** | Emitir `UNLOCK-15M`, `UNLOCK-60M`, `UNLOCK-PERMANENT` ou `/reset_senha` | Exclusivo | Autenticado via `telegramChatId` pareado ou `hmacSecret` |
 | **Portador do Kit Nível 2** | Consumir código `REC-XXXXXX-XXXXXX` | Uso Único | Invalida o código consumido imediatamente após sucesso |
