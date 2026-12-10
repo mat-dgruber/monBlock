@@ -58,6 +58,9 @@ const api = Object.freeze({
   triggerEmergencyCooldown(payload) {
     return ipcRenderer.invoke('monblock:trigger-emergency-cooldown', payload ?? {});
   },
+  cancelEmergencyCooldown() {
+    return ipcRenderer.invoke('monblock:cancel-emergency-cooldown', {});
+  },
   requestAuthorizedUninstall(payload) {
     return ipcRenderer.invoke('monblock:request-authorized-uninstall', payload);
   },

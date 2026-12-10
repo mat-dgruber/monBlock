@@ -737,8 +737,16 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     return res;
   });
 
-  handleTrusted('monblock:trigger-emergency-cooldown', async () => {
-    const res = await call({ type: 'TRIGGER_EMERGENCY_COOLDOWN' });
+  handleTrusted('monblock:trigger-emergency-cooldown', async (_event, payload: { purpose?: unknown }) => {
+    // Só os dois motivos conhecidos passam; qualquer outro valor vira "ausente" (= desinstalar no daemon).
+    const purpose = payload?.purpose === 'swap' || payload?.purpose === 'uninstall' ? payload.purpose : undefined;
+    const res = await call({ type: 'TRIGGER_EMERGENCY_COOLDOWN', ...(purpose ? { purpose } : {}) });
+    await refreshTrayMenu();
+    return res;
+  });
+
+  handleTrusted('monblock:cancel-emergency-cooldown', async () => {
+    const res = await call({ type: 'CANCEL_EMERGENCY_COOLDOWN' });
     await refreshTrayMenu();
     return res;
   });

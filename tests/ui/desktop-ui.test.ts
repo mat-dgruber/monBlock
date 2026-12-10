@@ -193,6 +193,7 @@ describe('MOD-04: Ponte Segura Preload (src/preload/preload.ts)', () => {
         'addKeywords',
         'appVersion',
         'removeAllowlistDomain',
+        'cancelEmergencyCooldown',
         'cancelPairing',
         'checkPairingStatus',
         'checkUpdates',
@@ -240,6 +241,12 @@ describe('MOD-04: Ponte Segura Preload (src/preload/preload.ts)', () => {
 
     await api.triggerEmergencyCooldown();
     expect(invokeMock).toHaveBeenCalledWith('monblock:trigger-emergency-cooldown', {});
+
+    await api.triggerEmergencyCooldown({ purpose: 'swap' });
+    expect(invokeMock).toHaveBeenCalledWith('monblock:trigger-emergency-cooldown', { purpose: 'swap' });
+
+    await api.cancelEmergencyCooldown();
+    expect(invokeMock).toHaveBeenCalledWith('monblock:cancel-emergency-cooldown', {});
 
     await api.requestAuthorizedUninstall({
       authMethod: 'PASSWORD',
