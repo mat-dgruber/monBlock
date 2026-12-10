@@ -643,8 +643,12 @@ export class MonBlockDaemon {
       const isNew = lastCooldownAlert?.startedAtMs !== cooldownStart;
       if (!cd.unlocked && (isNew || trustedNow - lastCooldownAlert!.atMs >= 24 * 3600_000)) {
         alerts.push(
-          `⏳ Foi iniciada a espera de 72 h para desinstalar o monBlock sem você (início ${iso(cooldownStart)} UTC). ` +
-            `Faltam ${cd.remainingHours} h. Se não foi combinado, converse com a pessoa.`
+          effectiveCooldownPurpose(state.cooldown) === 'swap'
+            ? `⏳ Foi iniciada a espera de 72 h para trocar de Ajudante (início ${iso(cooldownStart)} UTC). ` +
+                `Faltam ${cd.remainingHours} h. Ao fim, outra pessoa poderá ser pareada no seu lugar. ` +
+                `Se não foi combinado, converse com a pessoa.`
+            : `⏳ Foi iniciada a espera de 72 h para desinstalar o monBlock sem você (início ${iso(cooldownStart)} UTC). ` +
+                `Faltam ${cd.remainingHours} h. Se não foi combinado, converse com a pessoa.`
         );
         lastCooldownAlert = { startedAtMs: cooldownStart, atMs: trustedNow };
       }
@@ -1114,6 +1118,16 @@ export class MonBlockDaemon {
    * RN-DAEMON-07 (D1-B): com tombstone e sem credenciais (cofres perdidos), só o Ajudante
    * anterior (mesmo chatId, provado ao responder pelo Telegram) ou 72h de cooldown liberam.
    */
+  /** Despedida ao Ajudante substituído (spec RN-SWAP-05). Melhor esforço: a troca não depende do envio. */
+  private async notifyFormerPartner(oldChatId: string | undefined, newChatId: string | undefined, botToken?: string): Promise<void> {
+    if (!oldChatId || oldChatId === newChatId) return;
+    try {
+      await this.telegramFor(oldChatId, botToken).sendAlert('Você deixou de ser o Ajudante no monBlock.', oldChatId);
+    } catch (err) {
+      console.warn(JSON.stringify({ level: 'warn', event: 'partner.farewell_failed', err: (err as Error)?.message ?? String(err) }));
+    }
+  }
+
   /** A espera do motivo pedido terminou (72 h confiáveis)? Estados sem `purpose` contam como `uninstall`. */
   private cooldownUnlockedFor(state: MonBlockPersistentState, trustedNow: number, purpose: CooldownPurpose): boolean {
     const startedAtMs = state.cooldown.startedAtMs;
@@ -1506,6 +1520,11 @@ export class MonBlockDaemon {
                   pairedAtMs: trustedNow,
                   telegramChatId: this.pendingPairing.telegramChatId,
                 });
+                await this.notifyFormerPartner(
+                  state.partnerCredentials?.telegramChatId,
+                  this.pendingPairing.telegramChatId,
+                  state.telegramBot?.token
+                );
                 await this.enforcer.applyWebRules(nextState.rules, nextState.temporaryGrants);
 
                 // Envia os 5 códigos de emergência exclusivamente ao Telegram do Ajudante
@@ -1609,6 +1628,7 @@ export class MonBlockDaemon {
 
         this.save(nextState);
         this.store.writeTombstone({ pairedAtMs: trustedNow, telegramChatId: cmd.telegramChatId });
+        await this.notifyFormerPartner(state.partnerCredentials?.telegramChatId, cmd.telegramChatId, state.telegramBot?.token);
         await this.enforcer.applyWebRules(nextState.rules, nextState.temporaryGrants);
 
         return {
@@ -1896,6 +1916,7 @@ export class MonBlockDaemon {
       case 'CANCEL_EMERGENCY_COOLDOWN': {
         // Cancelar só endurece: não exige credencial. O Ajudante não tem comando equivalente (sem veto).
         if (state.cooldown.startedAtMs === null) return { status: 200, cancelled: false };
+        const cancelledPurpose = effectiveCooldownPurpose(state.cooldown);
         this.save({
           ...state,
           version: state.version + 1,
@@ -1903,6 +1924,18 @@ export class MonBlockDaemon {
           lastCooldownAlert: undefined,
           updatedAtMs: now,
         });
+        const partnerChatId = state.partnerCredentials?.telegramChatId;
+        if (state.paired && partnerChatId) {
+          const what = cancelledPurpose === 'swap' ? 'trocar de Ajudante' : 'desinstalar o monBlock';
+          try {
+            await this.telegramFor(partnerChatId, state.telegramBot?.token).sendAlert(
+              `✅ A espera de 72 h para ${what} foi cancelada.`,
+              partnerChatId
+            );
+          } catch (err) {
+            console.warn(JSON.stringify({ level: 'warn', event: 'cooldown.cancel_notice_failed', err: (err as Error)?.message ?? String(err) }));
+          }
+        }
         return { status: 200, cancelled: true };
       }
 

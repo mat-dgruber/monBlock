@@ -208,3 +208,136 @@ describe('Troca de Ajudante: motivo da espera (Task 1)', () => {
     expect(nextTry.status).toBe(403);
   });
 });
+
+describe('Troca de Ajudante: avisos e despedida (Task 2)', () => {
+  let tmpDir: string;
+  let store: TripleStateStore;
+  let sent: Array<{ text: string; chatId?: string }>;
+  let failFor: string | null;
+  let password: string;
+  const t = { wall: 1_700_000_000_000, mono: 0 };
+
+  function build(): MonBlockDaemon {
+    const hostsPath = path.join(tmpDir, 'hosts');
+    if (!fs.existsSync(hostsPath)) fs.writeFileSync(hostsPath, '127.0.0.1 localhost\n', 'utf8');
+    const enforcer = new MacOSPlatformEnforcer({
+      hostsPath,
+      firefoxPlistPath: path.join(tmpDir, 'ff.plist'),
+      commandExecutor: async () => undefined,
+    });
+    const clock = new TrustedClock({ wallNow: () => t.wall, monoNowMs: () => t.mono });
+    const telegramClient = {
+      sendAlert: async (text: string, chatId?: string) => {
+        if (failFor !== null && chatId === failFor) throw new Error('rede caiu');
+        sent.push({ text, chatId });
+        return { ok: true };
+      },
+      ping: async () => ({ ok: true }),
+    } as any;
+    return new MonBlockDaemon({ store, enforcer, clock, telegramClient });
+  }
+
+  async function paired(): Promise<MonBlockDaemon> {
+    const d = build();
+    const res = await d.handleCommand({ type: 'PAIR_PARTNER', password, hmacSecret: 's', telegramChatId: '111' });
+    expect(res.status).toBe(200);
+    await d.tick();
+    sent = [];
+    return d;
+  }
+
+  const texts = () => sent.map((s) => s.text);
+
+  beforeEach(() => {
+    t.wall = 1_700_000_000_000;
+    t.mono = 0;
+    sent = [];
+    failFor = null;
+    password = freshTestCredential();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'monblock-swap-alert-'));
+    store = new TripleStateStore({
+      primaryPath: path.join(tmpDir, 'a.json'),
+      keychainPath: path.join(tmpDir, 'b.json'),
+      sealPath: path.join(tmpDir, 'c.seal'),
+      integrityKey: 'swap-alert-key',
+    });
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('o aviso da espera de troca cita a troca de Ajudante', async () => {
+    const d = await paired();
+
+    await d.handleCommand({ type: 'TRIGGER_EMERGENCY_COOLDOWN', purpose: 'swap' } as DaemonCommand);
+    await d.tick();
+
+    const alert = texts().find((x) => /72 h/.test(x));
+    expect(alert).toMatch(/trocar de Ajudante/);
+    expect(alert).not.toMatch(/desinstalar/);
+  });
+
+  it('o aviso da espera de desinstalar mantém o texto de desinstalação', async () => {
+    const d = await paired();
+
+    await d.handleCommand({ type: 'TRIGGER_EMERGENCY_COOLDOWN' });
+    await d.tick();
+
+    expect(texts().find((x) => /72 h/.test(x))).toMatch(/desinstalar/);
+  });
+
+  it('cancelar a espera avisa o Ajudante', async () => {
+    const d = await paired();
+    await d.handleCommand({ type: 'TRIGGER_EMERGENCY_COOLDOWN', purpose: 'swap' } as DaemonCommand);
+
+    await d.handleCommand({ type: 'CANCEL_EMERGENCY_COOLDOWN' } as DaemonCommand);
+
+    const cancelNotice = sent.find((s) => /foi cancelada/.test(s.text));
+    expect(cancelNotice?.chatId).toBe('111');
+    expect(cancelNotice?.text).toMatch(/trocar de Ajudante/);
+  });
+
+  it('a troca avisa o Ajudante antigo que ele deixou de ser o Ajudante', async () => {
+    const d = await paired();
+
+    const res = await d.handleCommand({
+      type: 'PAIR_PARTNER',
+      password: freshTestCredential(),
+      telegramChatId: '222',
+      currentPartnerPassword: password,
+    });
+
+    expect(res.status).toBe(200);
+    expect(sent).toContainEqual({ text: 'Você deixou de ser o Ajudante no monBlock.', chatId: '111' });
+  });
+
+  it('a despedida que falha não desfaz a troca', async () => {
+    const d = await paired();
+    failFor = '111';
+
+    const res = await d.handleCommand({
+      type: 'PAIR_PARTNER',
+      password: freshTestCredential(),
+      telegramChatId: '222',
+      currentPartnerPassword: password,
+    });
+    const state = await d.handleCommand({ type: 'GET_STATE' });
+
+    expect(res.status).toBe(200);
+    expect('state' in state && state.state.paired).toBe(true);
+  });
+
+  it('re-parear o mesmo chat não manda despedida', async () => {
+    const d = await paired();
+
+    await d.handleCommand({
+      type: 'PAIR_PARTNER',
+      password: freshTestCredential(),
+      telegramChatId: '111',
+      currentPartnerPassword: password,
+    });
+
+    expect(texts()).not.toContain('Você deixou de ser o Ajudante no monBlock.');
+  });
+});
