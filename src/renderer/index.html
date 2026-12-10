@@ -778,11 +778,11 @@
             </div>
           </details>
 
-          <div class="rule-form" id="activeCooldownCard" role="status" aria-live="polite" hidden>
+          <div class="rule-form" id="activeCooldownCard" hidden>
             <h3>Espera em andamento</h3>
-            <p>Motivo: <strong id="cooldownPurposeDisplay">desinstalação</strong></p>
-            <p class="tabular-nums">Tempo restante: <strong id="cooldownTimerDisplay" class="tabular-nums">Não iniciada</strong></p>
-            <p id="swapReadyHint" hidden>Espera concluída: pareie o novo Ajudante.</p>
+            <p role="status">Motivo: <strong id="cooldownPurposeDisplay">desinstalação</strong></p>
+            <p class="tabular-nums">Tempo restante: <strong id="cooldownTimerDisplay" class="tabular-nums" role="timer" aria-live="off">Não iniciada</strong></p>
+            <p id="swapReadyHint" role="status" hidden>Espera concluída: pareie o novo Ajudante.</p>
             <button type="button" id="pairNewAfterSwapBtn" class="ccat-btn ccat-btn-primary" hidden>Parear novo Ajudante</button>
             <button type="button" id="cancelCooldownBtn" class="ccat-btn">Cancelar espera</button>
           </div>

@@ -75,6 +75,14 @@ export interface TrayStatusSnapshot {
  * Texto ao lado do ícone da barra de menu (sem assets novos): "?" = proteção não verificada,
  * "!" = falta aprovar o perfil dos navegadores, vazio = tudo certo.
  */
+/** Repassa o motivo como veio: o daemon é quem recusa um valor inválido (400), sem virar desinstalação em silêncio. */
+export function cooldownTriggerCommand(payload: unknown): DaemonCommand {
+  const purpose = (payload as { purpose?: unknown } | undefined)?.purpose;
+  return purpose === undefined
+    ? { type: 'TRIGGER_EMERGENCY_COOLDOWN' }
+    : ({ type: 'TRIGGER_EMERGENCY_COOLDOWN', purpose } as DaemonCommand);
+}
+
 export function trayTitleFor(state: { browserProfileInstalled?: boolean | null } | null): string {
   if (!state) return ' ?';
   return state.browserProfileInstalled === false ? ' !' : '';
@@ -737,10 +745,8 @@ export async function bootstrapElectronRuntime(): Promise<void> {
     return res;
   });
 
-  handleTrusted('monblock:trigger-emergency-cooldown', async (_event, payload: { purpose?: unknown }) => {
-    // Só os dois motivos conhecidos passam; qualquer outro valor vira "ausente" (= desinstalar no daemon).
-    const purpose = payload?.purpose === 'swap' || payload?.purpose === 'uninstall' ? payload.purpose : undefined;
-    const res = await call({ type: 'TRIGGER_EMERGENCY_COOLDOWN', ...(purpose ? { purpose } : {}) });
+  handleTrusted('monblock:trigger-emergency-cooldown', async (_event, payload: unknown) => {
+    const res = await call(cooldownTriggerCommand(payload));
     await refreshTrayMenu();
     return res;
   });

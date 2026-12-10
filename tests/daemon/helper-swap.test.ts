@@ -348,12 +348,20 @@ describe('Troca de Ajudante: /sair (Task 3)', () => {
   let tmpDir: string;
   let store: TripleStateStore;
   const sent: TelegramTransportRequest[] = [];
+  let inbox: TelegramUpdate[] = [];
+  let partnerPassword = '';
+  let oldRecoveryCodes: string[] = [];
   const t = { wall: 1_700_000_000_000, mono: 0 };
 
   const transport: TelegramTransportAdapter = {
     send: async (req) => {
       sent.push(req);
       if (req.endpointUrl.endsWith('/getMe')) return { ok: true, status: 200, body: { ok: true, result: { username: 'foco_bot' } } };
+      if (req.endpointUrl.endsWith('/getUpdates')) {
+        const result = inbox;
+        inbox = [];
+        return { ok: true, status: 200, body: { ok: true, result } };
+      }
       return { ok: true, status: 200, body: { ok: true, result: [] } };
     },
   };
@@ -378,8 +386,10 @@ describe('Troca de Ajudante: /sair (Task 3)', () => {
       telegramTransport: transport,
     });
     expect((await d.handleCommand({ type: 'SET_BOT_TOKEN', token: TOKEN })).status).toBe(200);
-    const res = await d.handleCommand({ type: 'PAIR_PARTNER', password: freshTestCredential(), telegramChatId: '42' });
+    partnerPassword = freshTestCredential();
+    const res = await d.handleCommand({ type: 'PAIR_PARTNER', password: partnerPassword, telegramChatId: '42' });
     expect(res.status).toBe(200);
+    oldRecoveryCodes = 'recoveryCodes' in res ? (res.recoveryCodes as string[]) : [];
     await d.handleCommand({
       type: 'MUTATE_RULES',
       rules: { enabledCategories: ['adult'], blockedDomains: ['tiktok.com'], allowlistDomains: [], keywords: [], lockIncognito: true },
@@ -402,6 +412,7 @@ describe('Troca de Ajudante: /sair (Task 3)', () => {
     t.wall = 1_700_000_000_000;
     t.mono = 0;
     sent.length = 0;
+    inbox = [];
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'monblock-sair-'));
     store = new TripleStateStore({
       primaryPath: path.join(tmpDir, 'a.json'),
@@ -482,5 +493,73 @@ describe('Troca de Ajudante: /sair (Task 3)', () => {
     await d.handleTelegramUpdate(msg(2, 42, '/sair confirmar'));
 
     expect((await stateOf(d)).cooldown.startedAtMs).toBe(startedAtMs);
+  });
+
+  it('/sair do Ajudante atual não se perde durante um convite aberto', async () => {
+    // Arrange: troca com senha abre um convite por link
+    const d = await pairedWithBot();
+    const link = await d.handleCommand({ type: 'INITIATE_PAIRING_LINK', partnerName: 'Bia', currentPartnerPassword: partnerPassword });
+    expect(link.status).toBe(200);
+    inbox = [msg(10, 42, '/sair'), msg(11, 42, '/sair confirmar')];
+
+    // Act
+    await d.handleCommand({ type: 'CHECK_PAIRING_STATUS' });
+
+    // Assert
+    expect((await stateOf(d)).paired).toBe(false);
+    expect(replies().some((x) => x.includes('Você não é mais o Ajudante'))).toBe(true);
+  });
+
+  it('bloqueio pedido pelo Ajudante atual durante o convite sobrevive à conclusão da troca', async () => {
+    // Arrange
+    const d = await pairedWithBot();
+    const link = await d.handleCommand({ type: 'INITIATE_PAIRING_LINK', partnerName: 'Bia', currentPartnerPassword: partnerPassword });
+    const code = String((link as { pairingLink?: string }).pairingLink ?? '').split('start=')[1] ?? '';
+    inbox = [msg(10, 42, '/bloquear reddit.com'), msg(11, 99, `/start ${code}`), msg(12, 99, `/senha ${freshTestCredential()}`)];
+
+    // Act
+    const res = await d.handleCommand({ type: 'CHECK_PAIRING_STATUS' });
+    const after = await stateOf(d);
+
+    // Assert
+    expect(res).toMatchObject({ status: 200, paired: true });
+    expect(after.rules.blockedDomains).toContain('reddit.com');
+  });
+
+  it('/sair vindo de um grupo é ignorado (qualquer membro poderia tirar o Ajudante)', async () => {
+    const d = await pairedWithBot();
+    const fromGroup = (id: number, text: string): TelegramUpdate => ({
+      update_id: id,
+      message: { message_id: id, chat: { id: 42, type: 'group' }, from: { id: 7 }, text },
+    });
+
+    await d.handleTelegramUpdate(fromGroup(1, '/sair'));
+    await d.handleTelegramUpdate(fromGroup(2, '/sair confirmar'));
+
+    expect((await stateOf(d)).paired).toBe(true);
+  });
+
+  it('troca pela espera de 72 h sem senha: novo Ajudante pareado e código REC antigo recusado', async () => {
+    // Arrange: espera de troca concluída
+    const d = await pairedWithBot();
+    expect(oldRecoveryCodes.length).toBe(5);
+    expect((await d.handleCommand({ type: 'TRIGGER_EMERGENCY_COOLDOWN', purpose: 'swap' } as DaemonCommand)).status).toBe(200);
+    t.wall += 72 * H;
+    t.mono += 72 * H;
+
+    // Act: convite sem a senha do atual, novo Ajudante aceita pelo link
+    const link = await d.handleCommand({ type: 'INITIATE_PAIRING_LINK', partnerName: 'Bia' });
+    expect(link.status).toBe(200);
+    const code = String((link as { pairingLink?: string }).pairingLink ?? '').split('start=')[1] ?? '';
+    inbox = [msg(20, 99, `/start ${code}`), msg(21, 99, `/senha ${freshTestCredential()}`)];
+    const done = await d.handleCommand({ type: 'CHECK_PAIRING_STATUS' });
+    const oldCode = await d.handleCommand({ type: 'VERIFY_RECOVERY_CODE', code: oldRecoveryCodes[0]!, target: 'tiktok.com' });
+
+    // Assert
+    expect(done).toMatchObject({ status: 200, paired: true });
+    expect((await stateOf(d)).cooldown.startedAtMs).toBeNull();
+    expect(oldCode.status).toBe(403);
+    expect(sent.some((r) => r.endpointUrl.endsWith('/sendMessage') && (r.payload as { chat_id?: unknown }).chat_id === '42' &&
+      String((r.payload as { text?: unknown }).text).includes('deixou de ser o Ajudante'))).toBe(true);
   });
 });

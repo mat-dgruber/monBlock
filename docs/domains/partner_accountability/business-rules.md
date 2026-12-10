@@ -59,6 +59,8 @@ stateDiagram-v2
 *   **RN-SWAP-04 (Avisos com motivo):** o aviso inicial e o lembrete de 24 h dizem se a espera é para trocar de Ajudante ou para desinstalar.
 *   **RN-SWAP-05 (Troca concluída):** o Ajudante anterior recebe "Você deixou de ser o Ajudante no monBlock." (melhor esforço, depois de gravar as credenciais novas). Credenciais e kit `REC-*` novos invalidam os antigos; `usedTokens` é preservado; a espera é zerada.
 *   **RN-SWAP-06 (`/sair`):** o Ajudante envia `/sair` e depois `/sair confirmar` em até 10 minutos, do chat pareado. O daemon remove as credenciais (`paired: false`), mantém as regras e a espera em curso, e marca o tombstone com `resigned` (re-parear não exige o mesmo chat nem 72 h).
+*   **Risco aceito (troca sem o Ajudante):** depois da espera `swap`, nada impede a pessoa de parear uma conta dela mesma e virar o próprio Ajudante. O efeito é o mesmo da espera para desinstalar (72 h com o Ajudante avisado a cada 24 h), então não cria um caminho mais curto; a separação entre as esperas só limita o que cada uma libera.
+*   **`/sair` só em chat privado:** num grupo pareado, qualquer membro poderia tirar o Ajudante e liberar um re-pareamento sem 72 h.
 *   **RN-SWAP-07 (Ritual no app):** as duas esperas passam por um diálogo de 3 passos (o que acontece, o que fica liberado, frase digitada sem colar). Frases: "Quero trocar meu Ajudante e entendo que ele será avisado" e "Quero desinstalar o monBlock sem meu Ajudante". O serviço não valida a frase: o controle é a espera.
 
 ---

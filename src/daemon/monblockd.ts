@@ -803,7 +803,9 @@ export class MonBlockDaemon {
           candidateBuf.length === targetBuf.length &&
           crypto.timingSafeEqual(candidateBuf, targetBuf);
 
-        if (isAuthorized) {
+        // /sair só em chat privado: num grupo pareado qualquer membro (inclusive a pessoa protegida) tiraria o Ajudante.
+        const isResign = /^\/sair(?:@\S+)?(?:\s|$)/i.test(msg.text.trim());
+        if (isAuthorized && !(isResign && msg.chat?.type !== 'private')) {
           await this.handleTelegramCommand(msg.text.trim(), client, chatId, now, offsetState, state);
           return;
         }
@@ -1482,6 +1484,15 @@ export class MonBlockDaemon {
                 update.update_id + 1
               );
 
+              // Durante o convite este poll é o único leitor do bot: o que vem do Ajudante atual (/sair, /bloquear,
+              // botões de pedido) segue o caminho normal em vez de ser confirmado no Telegram e descartado.
+              const fromChatId = String(update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? '');
+              const currentChatId = state.partnerCredentials?.telegramChatId;
+              if (currentChatId && fromChatId === currentChatId && fromChatId !== this.pendingPairing.telegramChatId) {
+                await this.handleTelegramUpdate(update);
+                continue;
+              }
+
               // Pareamento por link: o primeiro `/start <código>` válido, em chat privado, vira o Ajudante.
               if (this.pendingPairing.pairingCode && !this.pendingPairing.telegramChatId) {
                 const start = /^\/start\s+(\S+)$/.exec(update.message?.text?.trim() ?? '');
@@ -1534,9 +1545,11 @@ export class MonBlockDaemon {
                 const salt = passwordHash.split('$')[1] ?? '';
                 const kit = generateRecoveryKit();
 
+                // Relê: comandos do Ajudante atual tratados acima já gravaram (sem isso um /bloquear se perderia).
+                const { state: latest } = this.loadState();
                 const nextState: MonBlockPersistentState = {
-                  ...state,
-                  version: state.version + 1,
+                  ...latest,
+                  version: latest.version + 1,
                   paired: true,
                   cooldown: { startedAtMs: null, purpose: null },
                   partnerCredentials: {
@@ -1544,7 +1557,7 @@ export class MonBlockDaemon {
                     salt,
                     hmacSecret,
                     recoveryCodeHashes: kit.hashedCodes,
-                    usedTokens: state.partnerCredentials?.usedTokens ?? [],
+                    usedTokens: latest.partnerCredentials?.usedTokens ?? [],
                     telegramChatId: this.pendingPairing.telegramChatId,
                   },
                   updatedAtMs: now,
@@ -1556,9 +1569,9 @@ export class MonBlockDaemon {
                   telegramChatId: this.pendingPairing.telegramChatId,
                 });
                 await this.notifyFormerPartner(
-                  state.partnerCredentials?.telegramChatId,
+                  latest.partnerCredentials?.telegramChatId,
                   this.pendingPairing.telegramChatId,
-                  state.telegramBot?.token
+                  latest.telegramBot?.token
                 );
                 await this.enforcer.applyWebRules(nextState.rules, nextState.temporaryGrants);
 
