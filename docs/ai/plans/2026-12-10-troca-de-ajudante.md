@@ -33,7 +33,7 @@
 
 ---
 
-### Tarefa 1: Motivo da espera, cancelamento e o que cada espera libera
+### Task 1: Motivo da espera, cancelamento e o que cada espera libera
 
 **Arquivos:**
 - Modificar: `src/storage/state-store.ts:36-38` (`CooldownState`) e `:152-154` (estado padrão)
@@ -93,7 +93,7 @@
 
 - [ ] **Passo 5: commit** `feat(ajudante): separar espera de troca e de desinstalacao no daemon`.
 
-### Tarefa 2: Avisos com motivo, aviso de cancelamento e despedida do Ajudante antigo
+### Task 2: Avisos com motivo, aviso de cancelamento e despedida do Ajudante antigo
 
 **Arquivos:**
 - Modificar: `src/daemon/monblockd.ts`
@@ -132,7 +132,7 @@
 
 - [ ] **Passo 5: commit** `feat(ajudante): avisar motivo, cancelamento e despedida pelo Telegram`.
 
-### Tarefa 3: `/sair` em duas etapas
+### Task 3: `/sair` em duas etapas
 
 **Arquivos:**
 - Modificar: `src/daemon/monblockd.ts`, em `handleTelegramCommand` (~:904): a lista do `/ajuda` e um novo ramo antes de "Comando não reconhecido".
@@ -175,7 +175,7 @@
 
 - [ ] **Passo 5: commit** `feat(ajudante): permitir que o Ajudante saia com /sair`.
 
-### Tarefa 4: Ponte IPC (main + preload)
+### Task 4: Ponte IPC (main + preload)
 
 **Arquivos:**
 - Modificar: `src/main/main.ts:740-744` (`monblock:trigger-emergency-cooldown`, que passa a ler `payload.purpose`) e um handler novo `monblock:cancel-emergency-cooldown`.
@@ -192,7 +192,7 @@
 - [ ] **Passo 1:** implementar e rodar `npx tsc --noEmit && npm test`. Esperado: passa.
 - [ ] **Passo 2: commit** `feat(ajudante): expor espera com motivo e cancelamento na ponte`.
 
-### Tarefa 5: Telas e ritual de confirmação
+### Task 5: Telas e ritual de confirmação
 
 **Arquivos:**
 - Criar: `src/renderer/cooldown-ritual.js`. É um script clássico que define `globalThis.monblockRitual = { PHRASES, normalizePhrase, phraseMatches }`.
@@ -241,7 +241,7 @@
 
 - [ ] **Passo 6: commit** `feat(ajudante): tela de troca de Ajudante e ritual de confirmacao`.
 
-### Tarefa 6: Documentação
+### Task 6: Documentação
 
 **Arquivos:**
 - `docs/domains/partner_accountability/business-rules.md`:

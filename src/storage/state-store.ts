@@ -33,8 +33,18 @@ export interface PartnerCredentials {
 }
 
 /** Estado do cronômetro de Cooldown de Emergência de 72 horas. */
+export type CooldownPurpose = 'uninstall' | 'swap';
+
 export interface CooldownState {
   startedAtMs: number | null;
+  /** Ausente em estados da 0.13.0 ou anteriores: vale como `uninstall` (spec troca de Ajudante, RN-SWAP-01). */
+  purpose?: CooldownPurpose | null;
+}
+
+/** Motivo efetivo da espera em curso: estados antigos (sem `purpose`) contam como desinstalação. */
+export function effectiveCooldownPurpose(c: CooldownState): CooldownPurpose | null {
+  if (c.startedAtMs === null || c.startedAtMs === undefined) return null;
+  return c.purpose ?? 'uninstall';
 }
 
 export type UnblockRequestRecord = import('../daemon/unblock-requests.js').UnblockRequest;
@@ -151,6 +161,7 @@ export function createDefaultPersistentState(
     },
     cooldown: {
       startedAtMs: null,
+      purpose: null,
     },
     temporaryGrants: [],
     updatedAtMs: nowMs,

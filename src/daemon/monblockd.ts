@@ -31,6 +31,7 @@ import {
 import { PREDEFINED_CATEGORIES } from '../domain/categories.js';
 import type { PlatformEnforcer } from '../enforcers/platform-enforcer.js';
 import type {
+  CooldownPurpose,
   CooldownState,
   MonBlockPersistentState,
   PartnerCredentials,
@@ -38,7 +39,7 @@ import type {
   TemporaryGrant,
   TripleStateStore,
 } from '../storage/state-store.js';
-import { VaultUnavailableError } from '../storage/state-store.js';
+import { VaultUnavailableError, effectiveCooldownPurpose } from '../storage/state-store.js';
 
 // MARK: - Contratos de Erro RFC 9457 (Problem Details) e Comandos IPC
 
@@ -134,6 +135,10 @@ export type DaemonCommand =
     }
   | {
       type: 'TRIGGER_EMERGENCY_COOLDOWN';
+      purpose?: CooldownPurpose;
+    }
+  | {
+      type: 'CANCEL_EMERGENCY_COOLDOWN';
     }
   | {
       type: 'REVOKE_GRANTS_ON_SLEEP';
@@ -190,7 +195,9 @@ export type DaemonSuccessResponse =
       unlocked: boolean;
       remainingHours: number;
       startedAtMs: number;
+      purpose: CooldownPurpose;
     }
+  | { status: 200; cancelled: boolean }
   | {
       status: 200;
       revokedCount: number;
@@ -222,6 +229,7 @@ export const DAEMON_COMMAND_TYPES = [
   'VERIFY_OFFLINE_TOKEN',
   'VERIFY_RECOVERY_CODE',
   'TRIGGER_EMERGENCY_COOLDOWN',
+  'CANCEL_EMERGENCY_COOLDOWN',
   'REVOKE_GRANTS_ON_SLEEP',
   'UNINSTALL_AUTHORIZED',
   'MIGRATE_LEGACY_STATE',
@@ -1106,6 +1114,13 @@ export class MonBlockDaemon {
    * RN-DAEMON-07 (D1-B): com tombstone e sem credenciais (cofres perdidos), só o Ajudante
    * anterior (mesmo chatId, provado ao responder pelo Telegram) ou 72h de cooldown liberam.
    */
+  /** A espera do motivo pedido terminou (72 h confiáveis)? Estados sem `purpose` contam como `uninstall`. */
+  private cooldownUnlockedFor(state: MonBlockPersistentState, trustedNow: number, purpose: CooldownPurpose): boolean {
+    const startedAtMs = state.cooldown.startedAtMs;
+    if (startedAtMs === null || effectiveCooldownPurpose(state.cooldown) !== purpose) return false;
+    return evaluateEmergencyCooldown(new Date(startedAtMs).toISOString(), trustedNow).unlocked;
+  }
+
   private repairingGate(
     state: MonBlockPersistentState,
     trustedNow: number,
@@ -1225,7 +1240,7 @@ export class MonBlockDaemon {
               cmd.currentPartnerPassword!,
               state.partnerCredentials.passwordHash
             );
-          if (!authorized) {
+          if (!authorized && !this.cooldownUnlockedFor(state, trustedNow, 'swap')) {
             return buildProblem(
               403,
               'Pareamento Já Ativo (INV-RATCHET-01)',
@@ -1345,7 +1360,7 @@ export class MonBlockDaemon {
           const authorized =
             Boolean(cmd.currentPartnerPassword) &&
             verifyPartnerPassword(cmd.currentPartnerPassword!, state.partnerCredentials.passwordHash);
-          if (!authorized) {
+          if (!authorized && !this.cooldownUnlockedFor(state, trustedNow, 'swap')) {
             return buildProblem(
               403,
               'Pareamento Já Ativo (INV-RATCHET-01)',
@@ -1474,7 +1489,7 @@ export class MonBlockDaemon {
                   ...state,
                   version: state.version + 1,
                   paired: true,
-                  cooldown: { startedAtMs: null },
+                  cooldown: { startedAtMs: null, purpose: null },
                   partnerCredentials: {
                     passwordHash,
                     salt,
@@ -1580,7 +1595,7 @@ export class MonBlockDaemon {
           ...state,
           version: state.version + 1,
           paired: true,
-          cooldown: { startedAtMs: null },
+          cooldown: { startedAtMs: null, purpose: null },
           partnerCredentials: {
             passwordHash,
             salt,
@@ -1841,6 +1856,19 @@ export class MonBlockDaemon {
       }
 
       case 'TRIGGER_EMERGENCY_COOLDOWN': {
+        const instance = '/ipc/monblockd/trigger-emergency-cooldown';
+        // A fronteira IPC não confia no tipo: motivo fora da lista é recusado (sem padrão silencioso).
+        if (cmd.purpose !== undefined && cmd.purpose !== 'uninstall' && cmd.purpose !== 'swap') {
+          return buildProblem(400, 'Motivo de espera inválido', 'Use "uninstall" ou "swap".', instance);
+        }
+        const purpose: CooldownPurpose = cmd.purpose ?? 'uninstall';
+        const active = effectiveCooldownPurpose(state.cooldown);
+        if (active !== null && active !== purpose) {
+          return buildProblem(409, 'Já existe uma espera em andamento', 'Cancele a espera atual antes de iniciar outra.', instance);
+        }
+        if (purpose === 'swap' && !state.partnerCredentials) {
+          return buildProblem(400, 'Não há Ajudante para trocar', 'Pareie um Ajudante; a troca só existe com um Ajudante vinculado.', instance);
+        }
         const startedAtMs = state.cooldown.startedAtMs ?? trustedNow;
         const cooldownEval = evaluateEmergencyCooldown(
           new Date(startedAtMs).toISOString(),
@@ -1850,7 +1878,7 @@ export class MonBlockDaemon {
         const nextState: MonBlockPersistentState = {
           ...state,
           version: state.version + 1,
-          cooldown: { startedAtMs },
+          cooldown: { startedAtMs, purpose },
           updatedAtMs: now,
         };
 
@@ -1861,7 +1889,21 @@ export class MonBlockDaemon {
           unlocked: cooldownEval.unlocked,
           remainingHours: cooldownEval.remainingHours,
           startedAtMs,
+          purpose,
         };
+      }
+
+      case 'CANCEL_EMERGENCY_COOLDOWN': {
+        // Cancelar só endurece: não exige credencial. O Ajudante não tem comando equivalente (sem veto).
+        if (state.cooldown.startedAtMs === null) return { status: 200, cancelled: false };
+        this.save({
+          ...state,
+          version: state.version + 1,
+          cooldown: { startedAtMs: null, purpose: null },
+          lastCooldownAlert: undefined,
+          updatedAtMs: now,
+        });
+        return { status: 200, cancelled: true };
       }
 
       case 'REVOKE_GRANTS_ON_SLEEP': {
@@ -1954,12 +1996,7 @@ export class MonBlockDaemon {
           requirePermanentToken: true,
         });
 
-        const authorizedByCooldown =
-          state.cooldown.startedAtMs !== null &&
-          evaluateEmergencyCooldown(
-            new Date(state.cooldown.startedAtMs).toISOString(),
-            trustedNow
-          ).unlocked;
+        const authorizedByCooldown = this.cooldownUnlockedFor(state, trustedNow, 'uninstall');
 
         if (!authorizedByPartner && !authorizedByCooldown) {
           return buildProblem(
