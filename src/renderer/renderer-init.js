@@ -28,7 +28,11 @@ globalThis.monblockRenderer = { pickInitialView };
   const partnerStatus = document.getElementById('partnerStatus');
   const cooldownDisplay = document.getElementById('cooldownTimerDisplay');
   const startCooldownBtn = document.getElementById('startCooldownBtn');
+  const startSwapCooldownBtn = document.getElementById('startSwapCooldownBtn');
   let cooldownStartedAtMs = null;
+  let cooldownPurpose = null; // 'uninstall' | 'swap'; estado antigo sem motivo vale como desinstalação
+  let lastPaired = null; // detecta o /sair do Ajudante (pareado → não pareado)
+  let swapMode = false; // pareamento aberto por "Trocar agora": envia a senha do Ajudante atual
   let currentRules = {
     enabledCategories: ['adult'],
     blockedDomains: [],
@@ -249,17 +253,36 @@ globalThis.monblockRenderer = { pickInitialView };
     return r.blocked ? { blocked: true, reason: r.ruleLabel || 'regra ativa', item: r.ruleLabel || input } : { blocked: false };
   }
 
+  // O renderer só reflete o estado: quem impõe as 72 h e o que cada espera libera é o serviço (RN-SWAP-01/02).
   function updateCooldown() {
-    if (cooldownStartedAtMs === null) {
+    const active = cooldownStartedAtMs !== null;
+    const paired = lastPaired === true;
+    const card = document.getElementById('activeCooldownCard');
+    if (card) card.hidden = !active;
+    const busy = active ? 'Cancele a espera atual para iniciar outra.' : '';
+    if (startCooldownBtn) startCooldownBtn.disabled = active;
+    if (startSwapCooldownBtn) startSwapCooldownBtn.disabled = active || !paired;
+    const swapHint = document.getElementById('swapCooldownHint');
+    if (swapHint) swapHint.textContent = busy || (paired ? '' : 'A troca só existe com um Ajudante pareado.');
+    const uninstallHint = document.getElementById('uninstallCooldownHint');
+    if (uninstallHint) uninstallHint.textContent = busy;
+    const swapNowBtn = document.getElementById('swapNowBtn');
+    if (swapNowBtn) swapNowBtn.disabled = !paired;
+    if (!active) {
       cooldownDisplay.textContent = 'Não iniciada';
-      startCooldownBtn.disabled = false;
       return;
     }
+    const purposeEl = document.getElementById('cooldownPurposeDisplay');
+    if (purposeEl) purposeEl.textContent = cooldownPurpose === 'swap' ? 'troca de Ajudante' : 'desinstalação';
     const remaining = Math.max(0, 72 * 3600 * 1000 - Math.max(0, Date.now() - cooldownStartedAtMs));
     const seconds = Math.ceil(remaining / 1000);
-    cooldownDisplay.textContent = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
+    cooldownDisplay.textContent = remaining === 0 ? 'Concluída' : [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
       .map((value) => String(value).padStart(2, '0')).join(':');
-    startCooldownBtn.disabled = true;
+    const swapReady = cooldownPurpose === 'swap' && remaining === 0;
+    const readyHint = document.getElementById('swapReadyHint');
+    if (readyHint) readyHint.hidden = !swapReady;
+    const pairNewBtn = document.getElementById('pairNewAfterSwapBtn');
+    if (pairNewBtn) pairNewBtn.hidden = !swapReady;
   }
 
   const quickStats = document.getElementById('quickStatsHeader');
@@ -295,6 +318,11 @@ globalThis.monblockRenderer = { pickInitialView };
       renderCategories(currentRules.enabledCategories || []);
       renderActiveRulesTable();
       cooldownStartedAtMs = result.state.cooldown?.startedAtMs ?? null;
+      cooldownPurpose = cooldownStartedAtMs === null ? null : (result.state.cooldown?.purpose ?? 'uninstall');
+      if (lastPaired === true && result.state.paired !== true) {
+        notify('Seu Ajudante saiu. Suas regras continuam travadas. Pareie um novo Ajudante.', true);
+      }
+      lastPaired = result.state.paired === true;
       updateCooldown();
       status.textContent = result.state.tamperLockdown ? 'Estado carregado — modo de segurança' : 'Estado da proteção carregado';
       status.dataset.status = result.state.tamperLockdown ? 'error' : 'loaded';
@@ -706,6 +734,9 @@ globalThis.monblockRenderer = { pickInitialView };
         const statusRes = await bridge.checkPairingStatus();
         if (statusRes?.status === 200 && statusRes.paired) {
           stopPairingPoll();
+          swapMode = false;
+          const swapRow = document.getElementById('swapPasswordRow');
+          if (swapRow) swapRow.hidden = true;
           await loadState();
           notify('Ajudante configurou a Senha Mestra no Telegram! Proteção ativa.');
           switchOnboardingStep(4);
@@ -722,6 +753,14 @@ globalThis.monblockRenderer = { pickInitialView };
     }, 2000);
   }
 
+  // A senha do Ajudante atual só vale para um convite e sai do campo assim que é usada.
+  function takeSwapPassword() {
+    const input = document.getElementById('onboardingCurrentPartnerPasswordInput');
+    const currentPartnerPassword = swapMode ? (input?.value ?? '') : '';
+    if (input) input.value = '';
+    return currentPartnerPassword ? { currentPartnerPassword } : {};
+  }
+
   // Pareamento por link: o Ajudante abre t.me/<bot>?start=<código> e é vinculado sozinho.
   document.getElementById('onboardingLinkBtn')?.addEventListener('click', async (event) => {
     const partnerName = document.getElementById('onboardingPartnerNameInput')?.value.trim();
@@ -732,7 +771,7 @@ globalThis.monblockRenderer = { pickInitialView };
     const button = event.currentTarget;
     button.disabled = true;
     try {
-      const res = await bridge.initiatePairingLink({ partnerName });
+      const res = await bridge.initiatePairingLink({ partnerName, ...takeSwapPassword() });
       if (!res || res.status !== 200) {
         notify(res?.detail || 'Não foi possível gerar o link de convite.', true);
         return;
@@ -772,7 +811,7 @@ globalThis.monblockRenderer = { pickInitialView };
     if (onboardingPairBtn) onboardingPairBtn.disabled = true;
 
     try {
-      const res = await bridge.initiatePairing({ partnerName, telegramChatId });
+      const res = await bridge.initiatePairing({ partnerName, telegramChatId, ...takeSwapPassword() });
       if (!res || res.status !== 200) {
         notify(res?.detail || 'Não foi possível enviar o convite pelo Telegram.', true);
         if (onboardingPairBtn) onboardingPairBtn.disabled = false;
@@ -844,12 +883,105 @@ globalThis.monblockRenderer = { pickInitialView };
     }
   });
 
-  // Cooldown de 72h
-  startCooldownBtn?.addEventListener('click', async () => {
-    if (await execute(startCooldownBtn, () => bridge.triggerEmergencyCooldown(), 'Espera de 72 horas iniciada. A proteção permanece ativa.')) {
+  // Esperas de 72 h: o ritual (3 passos + frase digitada) vem antes do pedido ao serviço (RN-SWAP-07).
+  const ritualDialog = document.getElementById('cooldownRitualDialog');
+  const ritualInput = document.getElementById('ritualPhraseInput');
+  const ritualNextBtn = document.getElementById('ritualNextBtn');
+  const ritualStatus = document.getElementById('ritualPhraseStatus');
+  const ritual = globalThis.monblockRitual;
+  let ritualPurpose = 'uninstall';
+  let ritualStep = 1;
+  let ritualOpener = null;
+
+  function renderRitual() {
+    for (let i = 1; i <= 3; i++) {
+      const el = document.getElementById(`ritualStep${i}`);
+      if (el) el.hidden = i !== ritualStep;
+    }
+    const progress = document.getElementById('ritualProgress');
+    if (progress) progress.textContent = `Passo ${ritualStep} de 3`;
+    const matches = ritualStep === 3 && Boolean(ritual?.phraseMatches(ritualInput?.value ?? '', ritualPurpose));
+    if (ritualNextBtn) {
+      ritualNextBtn.textContent = ritualStep === 3 ? 'Iniciar espera' : 'Continuar';
+      ritualNextBtn.disabled = ritualStep === 3 && !matches;
+    }
+    if (ritualStatus) ritualStatus.textContent = matches ? 'A frase confere.' : 'A frase ainda não confere.';
+  }
+
+  function openRitual(purpose, opener) {
+    if (!ritualDialog || typeof ritualDialog.showModal !== 'function' || !ritual) return;
+    ritualPurpose = purpose;
+    ritualStep = 1;
+    ritualOpener = opener;
+    if (ritualInput) ritualInput.value = '';
+    const title = document.getElementById('ritual-title');
+    if (title) title.textContent = purpose === 'swap' ? 'Espera para trocar de Ajudante' : 'Espera para desinstalar';
+    const unlock = document.getElementById('ritualUnlockText');
+    if (unlock) {
+      unlock.textContent = purpose === 'swap'
+        ? 'Só o pareamento de um novo Ajudante, sem a senha do atual. A desinstalação continua bloqueada.'
+        : 'Só a desinstalação do monBlock. Trocar de Ajudante continua exigindo a senha dele.';
+    }
+    const phrase = document.getElementById('ritualPhrase');
+    if (phrase) phrase.textContent = ritual.PHRASES[purpose];
+    renderRitual();
+    ritualDialog.showModal();
+    ritualNextBtn?.focus();
+  }
+
+  function closeRitual() {
+    if (ritualDialog?.open) ritualDialog.close();
+    if (ritualInput) ritualInput.value = '';
+    ritualOpener?.focus();
+  }
+
+  // Colar e arrastar ficam bloqueados: a frase precisa ser digitada.
+  for (const type of ['paste', 'drop']) ritualInput?.addEventListener(type, (event) => event.preventDefault());
+  ritualInput?.addEventListener('input', renderRitual);
+  ritualInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !ritualNextBtn?.disabled) ritualNextBtn?.click();
+  });
+  document.getElementById('ritualCancelBtn')?.addEventListener('click', closeRitual);
+  ritualDialog?.addEventListener('cancel', (event) => {
+    event.preventDefault(); // Esc fecha sem efeito, devolvendo o foco
+    closeRitual();
+  });
+  ritualNextBtn?.addEventListener('click', async () => {
+    if (ritualStep < 3) {
+      ritualStep += 1;
+      renderRitual();
+      if (ritualStep === 3) ritualInput?.focus();
+      return;
+    }
+    if (!ritual?.phraseMatches(ritualInput?.value ?? '', ritualPurpose)) return;
+    const purpose = ritualPurpose;
+    closeRitual();
+    const message = purpose === 'swap'
+      ? 'Espera de troca iniciada. Seu Ajudante foi avisado; a proteção continua inteira.'
+      : 'Espera para desinstalar iniciada. Seu Ajudante foi avisado; a proteção continua inteira.';
+    if (await execute(ritualOpener, () => bridge.triggerEmergencyCooldown({ purpose }), message)) await loadState();
+  });
+
+  startCooldownBtn?.addEventListener('click', () => openRitual('uninstall', startCooldownBtn));
+  startSwapCooldownBtn?.addEventListener('click', () => openRitual('swap', startSwapCooldownBtn));
+
+  const cancelCooldownBtn = document.getElementById('cancelCooldownBtn');
+  cancelCooldownBtn?.addEventListener('click', async () => {
+    if (await execute(cancelCooldownBtn, () => bridge.cancelEmergencyCooldown(), 'Espera cancelada. Seu Ajudante foi avisado.')) {
       await loadState();
     }
   });
+
+  // "Trocar agora" pede a senha do Ajudante atual; "Parear novo Ajudante" (espera de troca concluída) não.
+  function openSwapPairing(withPassword) {
+    swapMode = withPassword;
+    const row = document.getElementById('swapPasswordRow');
+    if (row) row.hidden = !withPassword;
+    switchView('onboarding');
+    switchOnboardingStep(3, true);
+  }
+  document.getElementById('swapNowBtn')?.addEventListener('click', () => openSwapPairing(true));
+  document.getElementById('pairNewAfterSwapBtn')?.addEventListener('click', () => openSwapPairing(false));
 
   reinstallServiceBtn?.addEventListener('click', async () => {
     await execute(reinstallServiceBtn, () => bridge.reinstallService(), 'Instalador aberto. Siga as instruções e volte ao monBlock.');

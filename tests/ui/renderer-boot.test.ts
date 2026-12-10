@@ -25,4 +25,18 @@ describe('renderer-init.js', () => {
     ctx.globalThis = ctx;
     expect(() => vm.runInNewContext(src, ctx)).not.toThrow();
   });
+
+  it('inicia sem lançar com o ritual carregado antes (ordem do index.html)', () => {
+    const ritualSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../../src/renderer/cooldown-ritual.js'), 'utf8');
+    const ctx: Record<string, unknown> = {
+      document: new Proxy({ querySelectorAll: () => [], documentElement: stub() }, { get: (t, p) => (p in t ? (t as Record<string | symbol, unknown>)[p] : stub()) }),
+      window: { monblock: stub(), matchMedia: () => stub(), addEventListener() {} },
+      localStorage: { getItem: () => null, setItem() {} },
+      setTimeout, clearTimeout, setInterval, clearInterval, console,
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(ritualSrc, ctx);
+    expect(ctx.monblockRitual).toBeDefined();
+    expect(() => vm.runInNewContext(src, ctx)).not.toThrow();
+  });
 });
