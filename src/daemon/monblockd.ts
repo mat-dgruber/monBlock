@@ -455,6 +455,8 @@ export class MonBlockDaemon {
   private profileCheck: Promise<void> | null = null;
   private lastProfileCheckMs = 0;
   private pendingPairing: PendingPairingState | null = null;
+  /** `/sair` aguardando `/sair confirmar` (spec RN-SWAP-06). Só em memória: reinício pede de novo. */
+  private pendingResignation: { chatId: string; atMs: number } | null = null;
   private isCheckingPairing = false;
   private commandQueue: Promise<unknown> = Promise.resolve();
 
@@ -933,6 +935,7 @@ export class MonBlockDaemon {
         '• /bloquear <site ou termo> — Adiciona um bloqueio imediatamente\n' +
         '• /liberar <site> [15m|60m] — Concede liberação temporária (padrão 15 min)\n' +
         '• /revogar <site> — Cancela imediatamente uma concessão temporária ativa\n' +
+        '• /sair — Deixar de ser o Ajudante (pede confirmação)\n' +
         '• /ajuda — Exibe esta lista de comandos';
       this.save({ ...state, telegramOffset: offsetState });
       await client.sendMessage(text, { chatId });
@@ -1028,6 +1031,38 @@ export class MonBlockDaemon {
       this.save(nextState);
       await this.enforcer.applyWebRules(nextState.rules, nextState.temporaryGrants);
       await client.sendMessage(`🔒 Concessão revogada para: ${arg1}`, { chatId });
+      return;
+    }
+
+    if (cmd === '/sair') {
+      // ponytail: janela de 10 min com o relógio de expiração; o chatId já foi autenticado pelo chamador.
+      const pending = this.pendingResignation;
+      const confirmed =
+        arg1.toLowerCase() === 'confirmar' && pending?.chatId === chatId && now - pending.atMs <= 600_000;
+      if (!confirmed) {
+        this.pendingResignation = arg1 ? null : { chatId, atMs: now };
+        this.save({ ...state, telegramOffset: offsetState });
+        if (!arg1) {
+          await client.sendMessage(
+            'Tem certeza? Você deixará de ser o Ajudante e não receberá mais avisos. As regras da pessoa continuam travadas. ' +
+              'Envie /sair confirmar em até 10 minutos.',
+            { chatId }
+          );
+        }
+        return;
+      }
+      this.pendingResignation = null;
+      // Sem credenciais, reduções continuam negadas (a catraca não afrouxa); regras e espera em curso ficam.
+      this.save({
+        ...state,
+        version: state.version + 1,
+        paired: false,
+        partnerCredentials: undefined,
+        telegramOffset: offsetState,
+        updatedAtMs: now,
+      });
+      this.store.writeTombstone({ pairedAtMs: this.clock.trustedNow(), resigned: true });
+      await client.sendMessage('Pronto. Você não é mais o Ajudante.', { chatId });
       return;
     }
 
@@ -1143,7 +1178,7 @@ export class MonBlockDaemon {
   ): ProblemDetailsResponse | null {
     if (state.partnerCredentials) return null;
     const tombstone = this.store.readTombstone();
-    if (!tombstone) return null;
+    if (!tombstone || tombstone.resigned) return null;
     if (telegramChatId && tombstone.telegramChatId === telegramChatId) return null;
     const startedAtMs = state.cooldown.startedAtMs;
     if (

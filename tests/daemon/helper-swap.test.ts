@@ -7,6 +7,7 @@ import { MacOSPlatformEnforcer } from '../../src/enforcers/platform-enforcer.js'
 import { TripleStateStore } from '../../src/storage/state-store.js';
 import { MonBlockDaemon, type DaemonCommand } from '../../src/daemon/monblockd.js';
 import { TrustedClock } from '../../src/daemon/trusted-clock.js';
+import type { TelegramTransportAdapter, TelegramTransportRequest, TelegramUpdate } from '../../src/daemon/telegram-client.js';
 
 // Spec 2026-12-10-troca-de-ajudante: espera com motivo (swap | uninstall).
 const freshTestCredential = (): string => 'Aa1#' + crypto.randomBytes(12).toString('base64url');
@@ -339,5 +340,147 @@ describe('Troca de Ajudante: avisos e despedida (Task 2)', () => {
     });
 
     expect(texts()).not.toContain('Você deixou de ser o Ajudante no monBlock.');
+  });
+});
+
+describe('Troca de Ajudante: /sair (Task 3)', () => {
+  const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
+  let tmpDir: string;
+  let store: TripleStateStore;
+  const sent: TelegramTransportRequest[] = [];
+  const t = { wall: 1_700_000_000_000, mono: 0 };
+
+  const transport: TelegramTransportAdapter = {
+    send: async (req) => {
+      sent.push(req);
+      if (req.endpointUrl.endsWith('/getMe')) return { ok: true, status: 200, body: { ok: true, result: { username: 'foco_bot' } } };
+      return { ok: true, status: 200, body: { ok: true, result: [] } };
+    },
+  };
+
+  const msg = (id: number, chatId: number, text: string): TelegramUpdate => ({
+    update_id: id,
+    message: { message_id: id, chat: { id: chatId, type: 'private' }, from: { id: chatId }, text },
+  });
+
+  const replies = () =>
+    sent
+      .filter((r) => r.endpointUrl.endsWith('/sendMessage'))
+      .map((r) => String((r.payload as { text?: unknown }).text ?? ''));
+
+  async function pairedWithBot(): Promise<MonBlockDaemon> {
+    const hostsPath = path.join(tmpDir, 'hosts');
+    fs.writeFileSync(hostsPath, '127.0.0.1 localhost\n', 'utf8');
+    const d = new MonBlockDaemon({
+      store,
+      enforcer: new MacOSPlatformEnforcer({ hostsPath, commandExecutor: async () => undefined }),
+      clock: new TrustedClock({ wallNow: () => t.wall, monoNowMs: () => t.mono }),
+      telegramTransport: transport,
+    });
+    expect((await d.handleCommand({ type: 'SET_BOT_TOKEN', token: TOKEN })).status).toBe(200);
+    const res = await d.handleCommand({ type: 'PAIR_PARTNER', password: freshTestCredential(), telegramChatId: '42' });
+    expect(res.status).toBe(200);
+    await d.handleCommand({
+      type: 'MUTATE_RULES',
+      rules: { enabledCategories: ['adult'], blockedDomains: ['tiktok.com'], allowlistDomains: [], keywords: [], lockIncognito: true },
+    });
+    sent.length = 0;
+    return d;
+  }
+
+  async function stateOf(d: MonBlockDaemon) {
+    const res = await d.handleCommand({ type: 'GET_STATE' });
+    if (!('state' in res)) throw new Error('sem estado');
+    return res.state as unknown as {
+      paired: boolean;
+      rules: { blockedDomains: string[] };
+      cooldown: { startedAtMs: number | null };
+    };
+  }
+
+  beforeEach(() => {
+    t.wall = 1_700_000_000_000;
+    t.mono = 0;
+    sent.length = 0;
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'monblock-sair-'));
+    store = new TripleStateStore({
+      primaryPath: path.join(tmpDir, 'a.json'),
+      keychainPath: path.join(tmpDir, 'b.json'),
+      sealPath: path.join(tmpDir, 'c.seal'),
+      integrityKey: 'sair-test-key',
+    });
+  });
+
+  afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  it('/sair pede confirmação e não muda nada', async () => {
+    const d = await pairedWithBot();
+
+    await d.handleTelegramUpdate(msg(1, 42, '/sair'));
+
+    expect((await stateOf(d)).paired).toBe(true);
+    expect(replies().some((x) => x.includes('/sair confirmar'))).toBe(true);
+  });
+
+  it('/sair confirmar em até 10 min remove o Ajudante e mantém as regras travadas', async () => {
+    // Arrange
+    const d = await pairedWithBot();
+    const before = (await stateOf(d)).rules;
+    await d.handleTelegramUpdate(msg(1, 42, '/sair'));
+    t.mono += 9 * 60_000;
+
+    // Act
+    await d.handleTelegramUpdate(msg(2, 42, '/sair confirmar'));
+    const after = await stateOf(d);
+    const loosen = await d.handleCommand({
+      type: 'MUTATE_RULES',
+      rules: { enabledCategories: [], blockedDomains: [], allowlistDomains: [], keywords: [], lockIncognito: false },
+    });
+    const newLink = await d.handleCommand({ type: 'INITIATE_PAIRING_LINK', partnerName: 'Bia' });
+
+    // Assert
+    expect(after.paired).toBe(false);
+    expect(after.rules).toEqual(before);
+    expect(loosen.status).toBe(403);
+    expect(newLink.status).toBe(200);
+    expect(replies().some((x) => x.includes('Você não é mais o Ajudante'))).toBe(true);
+  });
+
+  it('/sair confirmar depois de 10 min é ignorado', async () => {
+    const d = await pairedWithBot();
+    await d.handleTelegramUpdate(msg(1, 42, '/sair'));
+    t.mono += 601_000;
+
+    await d.handleTelegramUpdate(msg(2, 42, '/sair confirmar'));
+
+    expect((await stateOf(d)).paired).toBe(true);
+  });
+
+  it('/sair confirmar sem /sair antes é ignorado', async () => {
+    const d = await pairedWithBot();
+
+    await d.handleTelegramUpdate(msg(1, 42, '/sair confirmar'));
+
+    expect((await stateOf(d)).paired).toBe(true);
+  });
+
+  it('/sair confirmar de outro chat é ignorado', async () => {
+    const d = await pairedWithBot();
+    await d.handleTelegramUpdate(msg(1, 42, '/sair'));
+
+    await d.handleTelegramUpdate(msg(2, 77, '/sair confirmar'));
+
+    expect((await stateOf(d)).paired).toBe(true);
+  });
+
+  it('/sair com espera ativa mantém a espera correndo', async () => {
+    const d = await pairedWithBot();
+    await d.handleCommand({ type: 'TRIGGER_EMERGENCY_COOLDOWN' });
+    const startedAtMs = (await stateOf(d)).cooldown.startedAtMs;
+
+    await d.handleTelegramUpdate(msg(1, 42, '/sair'));
+    await d.handleTelegramUpdate(msg(2, 42, '/sair confirmar'));
+
+    expect((await stateOf(d)).cooldown.startedAtMs).toBe(startedAtMs);
   });
 });

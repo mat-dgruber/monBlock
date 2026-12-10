@@ -95,6 +95,8 @@ export interface MonBlockPersistentState {
 export interface PairingTombstone {
   pairedAtMs: number;
   telegramChatId?: string;
+  /** O Ajudante saiu por `/sair`: re-parear não exige o mesmo chat nem 72 h (RN-SWAP-06). */
+  resigned?: boolean;
 }
 
 /** Identificadores canônicos dos 3 cofres de persistência. */
@@ -335,9 +337,11 @@ export class TripleStateStore {
     try {
       const parsed = JSON.parse(openVaultPayload(this.encryptionKey, raw)) as PairingTombstone;
       if (typeof parsed?.pairedAtMs !== 'number') return { pairedAtMs: 0 };
-      return typeof parsed.telegramChatId === 'string'
-        ? { pairedAtMs: parsed.pairedAtMs, telegramChatId: parsed.telegramChatId }
-        : { pairedAtMs: parsed.pairedAtMs };
+      return {
+        pairedAtMs: parsed.pairedAtMs,
+        ...(typeof parsed.telegramChatId === 'string' ? { telegramChatId: parsed.telegramChatId } : {}),
+        ...(parsed.resigned === true ? { resigned: true } : {}),
+      };
     } catch {
       return { pairedAtMs: 0 };
     }
