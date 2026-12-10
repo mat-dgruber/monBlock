@@ -31,6 +31,7 @@ import {
 import { PREDEFINED_CATEGORIES } from '../domain/categories.js';
 import type { PlatformEnforcer } from '../enforcers/platform-enforcer.js';
 import type {
+  CooldownPurpose,
   CooldownState,
   MonBlockPersistentState,
   PartnerCredentials,
@@ -38,7 +39,7 @@ import type {
   TemporaryGrant,
   TripleStateStore,
 } from '../storage/state-store.js';
-import { VaultUnavailableError } from '../storage/state-store.js';
+import { VaultUnavailableError, effectiveCooldownPurpose } from '../storage/state-store.js';
 
 // MARK: - Contratos de Erro RFC 9457 (Problem Details) e Comandos IPC
 
@@ -134,6 +135,10 @@ export type DaemonCommand =
     }
   | {
       type: 'TRIGGER_EMERGENCY_COOLDOWN';
+      purpose?: CooldownPurpose;
+    }
+  | {
+      type: 'CANCEL_EMERGENCY_COOLDOWN';
     }
   | {
       type: 'REVOKE_GRANTS_ON_SLEEP';
@@ -190,7 +195,9 @@ export type DaemonSuccessResponse =
       unlocked: boolean;
       remainingHours: number;
       startedAtMs: number;
+      purpose: CooldownPurpose;
     }
+  | { status: 200; cancelled: boolean }
   | {
       status: 200;
       revokedCount: number;
@@ -222,6 +229,7 @@ export const DAEMON_COMMAND_TYPES = [
   'VERIFY_OFFLINE_TOKEN',
   'VERIFY_RECOVERY_CODE',
   'TRIGGER_EMERGENCY_COOLDOWN',
+  'CANCEL_EMERGENCY_COOLDOWN',
   'REVOKE_GRANTS_ON_SLEEP',
   'UNINSTALL_AUTHORIZED',
   'MIGRATE_LEGACY_STATE',
@@ -447,6 +455,8 @@ export class MonBlockDaemon {
   private profileCheck: Promise<void> | null = null;
   private lastProfileCheckMs = 0;
   private pendingPairing: PendingPairingState | null = null;
+  /** `/sair` aguardando `/sair confirmar` (spec RN-SWAP-06). Só em memória: reinício pede de novo. */
+  private pendingResignation: { chatId: string; atMs: number } | null = null;
   private isCheckingPairing = false;
   private commandQueue: Promise<unknown> = Promise.resolve();
 
@@ -635,8 +645,12 @@ export class MonBlockDaemon {
       const isNew = lastCooldownAlert?.startedAtMs !== cooldownStart;
       if (!cd.unlocked && (isNew || trustedNow - lastCooldownAlert!.atMs >= 24 * 3600_000)) {
         alerts.push(
-          `⏳ Foi iniciada a espera de 72 h para desinstalar o monBlock sem você (início ${iso(cooldownStart)} UTC). ` +
-            `Faltam ${cd.remainingHours} h. Se não foi combinado, converse com a pessoa.`
+          effectiveCooldownPurpose(state.cooldown) === 'swap'
+            ? `⏳ Foi iniciada a espera de 72 h para trocar de Ajudante (início ${iso(cooldownStart)} UTC). ` +
+                `Faltam ${cd.remainingHours} h. Ao fim, outra pessoa poderá ser pareada no seu lugar. ` +
+                `Se não foi combinado, converse com a pessoa.`
+            : `⏳ Foi iniciada a espera de 72 h para desinstalar o monBlock sem você (início ${iso(cooldownStart)} UTC). ` +
+                `Faltam ${cd.remainingHours} h. Se não foi combinado, converse com a pessoa.`
         );
         lastCooldownAlert = { startedAtMs: cooldownStart, atMs: trustedNow };
       }
@@ -789,7 +803,9 @@ export class MonBlockDaemon {
           candidateBuf.length === targetBuf.length &&
           crypto.timingSafeEqual(candidateBuf, targetBuf);
 
-        if (isAuthorized) {
+        // /sair só em chat privado: num grupo pareado qualquer membro (inclusive a pessoa protegida) tiraria o Ajudante.
+        const isResign = /^\/sair(?:@\S+)?(?:\s|$)/i.test(msg.text.trim());
+        if (isAuthorized && !(isResign && msg.chat?.type !== 'private')) {
           await this.handleTelegramCommand(msg.text.trim(), client, chatId, now, offsetState, state);
           return;
         }
@@ -921,6 +937,7 @@ export class MonBlockDaemon {
         '• /bloquear <site ou termo> — Adiciona um bloqueio imediatamente\n' +
         '• /liberar <site> [15m|60m] — Concede liberação temporária (padrão 15 min)\n' +
         '• /revogar <site> — Cancela imediatamente uma concessão temporária ativa\n' +
+        '• /sair — Deixar de ser o Ajudante (pede confirmação)\n' +
         '• /ajuda — Exibe esta lista de comandos';
       this.save({ ...state, telegramOffset: offsetState });
       await client.sendMessage(text, { chatId });
@@ -1019,6 +1036,38 @@ export class MonBlockDaemon {
       return;
     }
 
+    if (cmd === '/sair') {
+      // ponytail: janela de 10 min com o relógio de expiração; o chatId já foi autenticado pelo chamador.
+      const pending = this.pendingResignation;
+      const confirmed =
+        arg1.toLowerCase() === 'confirmar' && pending?.chatId === chatId && now - pending.atMs <= 600_000;
+      if (!confirmed) {
+        this.pendingResignation = arg1 ? null : { chatId, atMs: now };
+        this.save({ ...state, telegramOffset: offsetState });
+        if (!arg1) {
+          await client.sendMessage(
+            'Tem certeza? Você deixará de ser o Ajudante e não receberá mais avisos. As regras da pessoa continuam travadas. ' +
+              'Envie /sair confirmar em até 10 minutos.',
+            { chatId }
+          );
+        }
+        return;
+      }
+      this.pendingResignation = null;
+      // Sem credenciais, reduções continuam negadas (a catraca não afrouxa); regras e espera em curso ficam.
+      this.save({
+        ...state,
+        version: state.version + 1,
+        paired: false,
+        partnerCredentials: undefined,
+        telegramOffset: offsetState,
+        updatedAtMs: now,
+      });
+      this.store.writeTombstone({ pairedAtMs: this.clock.trustedNow(), resigned: true });
+      await client.sendMessage('Pronto. Você não é mais o Ajudante.', { chatId });
+      return;
+    }
+
     // Comando não reconhecido ou mensagem de texto avulsa
     this.save({ ...state, telegramOffset: offsetState });
     if (cmd.startsWith('/')) {
@@ -1106,6 +1155,23 @@ export class MonBlockDaemon {
    * RN-DAEMON-07 (D1-B): com tombstone e sem credenciais (cofres perdidos), só o Ajudante
    * anterior (mesmo chatId, provado ao responder pelo Telegram) ou 72h de cooldown liberam.
    */
+  /** Despedida ao Ajudante substituído (spec RN-SWAP-05). Melhor esforço: a troca não depende do envio. */
+  private async notifyFormerPartner(oldChatId: string | undefined, newChatId: string | undefined, botToken?: string): Promise<void> {
+    if (!oldChatId || oldChatId === newChatId) return;
+    try {
+      await this.telegramFor(oldChatId, botToken).sendAlert('Você deixou de ser o Ajudante no monBlock.', oldChatId);
+    } catch (err) {
+      console.warn(JSON.stringify({ level: 'warn', event: 'partner.farewell_failed', err: (err as Error)?.message ?? String(err) }));
+    }
+  }
+
+  /** A espera do motivo pedido terminou (72 h confiáveis)? Estados sem `purpose` contam como `uninstall`. */
+  private cooldownUnlockedFor(state: MonBlockPersistentState, trustedNow: number, purpose: CooldownPurpose): boolean {
+    const startedAtMs = state.cooldown.startedAtMs;
+    if (startedAtMs === null || effectiveCooldownPurpose(state.cooldown) !== purpose) return false;
+    return evaluateEmergencyCooldown(new Date(startedAtMs).toISOString(), trustedNow).unlocked;
+  }
+
   private repairingGate(
     state: MonBlockPersistentState,
     trustedNow: number,
@@ -1114,7 +1180,7 @@ export class MonBlockDaemon {
   ): ProblemDetailsResponse | null {
     if (state.partnerCredentials) return null;
     const tombstone = this.store.readTombstone();
-    if (!tombstone) return null;
+    if (!tombstone || tombstone.resigned) return null;
     if (telegramChatId && tombstone.telegramChatId === telegramChatId) return null;
     const startedAtMs = state.cooldown.startedAtMs;
     if (
@@ -1225,7 +1291,7 @@ export class MonBlockDaemon {
               cmd.currentPartnerPassword!,
               state.partnerCredentials.passwordHash
             );
-          if (!authorized) {
+          if (!authorized && !this.cooldownUnlockedFor(state, trustedNow, 'swap')) {
             return buildProblem(
               403,
               'Pareamento Já Ativo (INV-RATCHET-01)',
@@ -1345,7 +1411,7 @@ export class MonBlockDaemon {
           const authorized =
             Boolean(cmd.currentPartnerPassword) &&
             verifyPartnerPassword(cmd.currentPartnerPassword!, state.partnerCredentials.passwordHash);
-          if (!authorized) {
+          if (!authorized && !this.cooldownUnlockedFor(state, trustedNow, 'swap')) {
             return buildProblem(
               403,
               'Pareamento Já Ativo (INV-RATCHET-01)',
@@ -1418,6 +1484,15 @@ export class MonBlockDaemon {
                 update.update_id + 1
               );
 
+              // Durante o convite este poll é o único leitor do bot: o que vem do Ajudante atual (/sair, /bloquear,
+              // botões de pedido) segue o caminho normal em vez de ser confirmado no Telegram e descartado.
+              const fromChatId = String(update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? '');
+              const currentChatId = state.partnerCredentials?.telegramChatId;
+              if (currentChatId && fromChatId === currentChatId && fromChatId !== this.pendingPairing.telegramChatId) {
+                await this.handleTelegramUpdate(update);
+                continue;
+              }
+
               // Pareamento por link: o primeiro `/start <código>` válido, em chat privado, vira o Ajudante.
               if (this.pendingPairing.pairingCode && !this.pendingPairing.telegramChatId) {
                 const start = /^\/start\s+(\S+)$/.exec(update.message?.text?.trim() ?? '');
@@ -1470,17 +1545,19 @@ export class MonBlockDaemon {
                 const salt = passwordHash.split('$')[1] ?? '';
                 const kit = generateRecoveryKit();
 
+                // Relê: comandos do Ajudante atual tratados acima já gravaram (sem isso um /bloquear se perderia).
+                const { state: latest } = this.loadState();
                 const nextState: MonBlockPersistentState = {
-                  ...state,
-                  version: state.version + 1,
+                  ...latest,
+                  version: latest.version + 1,
                   paired: true,
-                  cooldown: { startedAtMs: null },
+                  cooldown: { startedAtMs: null, purpose: null },
                   partnerCredentials: {
                     passwordHash,
                     salt,
                     hmacSecret,
                     recoveryCodeHashes: kit.hashedCodes,
-                    usedTokens: state.partnerCredentials?.usedTokens ?? [],
+                    usedTokens: latest.partnerCredentials?.usedTokens ?? [],
                     telegramChatId: this.pendingPairing.telegramChatId,
                   },
                   updatedAtMs: now,
@@ -1491,6 +1568,11 @@ export class MonBlockDaemon {
                   pairedAtMs: trustedNow,
                   telegramChatId: this.pendingPairing.telegramChatId,
                 });
+                await this.notifyFormerPartner(
+                  latest.partnerCredentials?.telegramChatId,
+                  this.pendingPairing.telegramChatId,
+                  latest.telegramBot?.token
+                );
                 await this.enforcer.applyWebRules(nextState.rules, nextState.temporaryGrants);
 
                 // Envia os 5 códigos de emergência exclusivamente ao Telegram do Ajudante
@@ -1580,7 +1662,7 @@ export class MonBlockDaemon {
           ...state,
           version: state.version + 1,
           paired: true,
-          cooldown: { startedAtMs: null },
+          cooldown: { startedAtMs: null, purpose: null },
           partnerCredentials: {
             passwordHash,
             salt,
@@ -1594,6 +1676,7 @@ export class MonBlockDaemon {
 
         this.save(nextState);
         this.store.writeTombstone({ pairedAtMs: trustedNow, telegramChatId: cmd.telegramChatId });
+        await this.notifyFormerPartner(state.partnerCredentials?.telegramChatId, cmd.telegramChatId, state.telegramBot?.token);
         await this.enforcer.applyWebRules(nextState.rules, nextState.temporaryGrants);
 
         return {
@@ -1841,6 +1924,19 @@ export class MonBlockDaemon {
       }
 
       case 'TRIGGER_EMERGENCY_COOLDOWN': {
+        const instance = '/ipc/monblockd/trigger-emergency-cooldown';
+        // A fronteira IPC não confia no tipo: motivo fora da lista é recusado (sem padrão silencioso).
+        if (cmd.purpose !== undefined && cmd.purpose !== 'uninstall' && cmd.purpose !== 'swap') {
+          return buildProblem(400, 'Motivo de espera inválido', 'Use "uninstall" ou "swap".', instance);
+        }
+        const purpose: CooldownPurpose = cmd.purpose ?? 'uninstall';
+        const active = effectiveCooldownPurpose(state.cooldown);
+        if (active !== null && active !== purpose) {
+          return buildProblem(409, 'Já existe uma espera em andamento', 'Cancele a espera atual antes de iniciar outra.', instance);
+        }
+        if (purpose === 'swap' && !state.partnerCredentials) {
+          return buildProblem(400, 'Não há Ajudante para trocar', 'Pareie um Ajudante; a troca só existe com um Ajudante vinculado.', instance);
+        }
         const startedAtMs = state.cooldown.startedAtMs ?? trustedNow;
         const cooldownEval = evaluateEmergencyCooldown(
           new Date(startedAtMs).toISOString(),
@@ -1850,7 +1946,7 @@ export class MonBlockDaemon {
         const nextState: MonBlockPersistentState = {
           ...state,
           version: state.version + 1,
-          cooldown: { startedAtMs },
+          cooldown: { startedAtMs, purpose },
           updatedAtMs: now,
         };
 
@@ -1861,7 +1957,34 @@ export class MonBlockDaemon {
           unlocked: cooldownEval.unlocked,
           remainingHours: cooldownEval.remainingHours,
           startedAtMs,
+          purpose,
         };
+      }
+
+      case 'CANCEL_EMERGENCY_COOLDOWN': {
+        // Cancelar só endurece: não exige credencial. O Ajudante não tem comando equivalente (sem veto).
+        if (state.cooldown.startedAtMs === null) return { status: 200, cancelled: false };
+        const cancelledPurpose = effectiveCooldownPurpose(state.cooldown);
+        this.save({
+          ...state,
+          version: state.version + 1,
+          cooldown: { startedAtMs: null, purpose: null },
+          lastCooldownAlert: undefined,
+          updatedAtMs: now,
+        });
+        const partnerChatId = state.partnerCredentials?.telegramChatId;
+        if (state.paired && partnerChatId) {
+          const what = cancelledPurpose === 'swap' ? 'trocar de Ajudante' : 'desinstalar o monBlock';
+          try {
+            await this.telegramFor(partnerChatId, state.telegramBot?.token).sendAlert(
+              `✅ A espera de 72 h para ${what} foi cancelada.`,
+              partnerChatId
+            );
+          } catch (err) {
+            console.warn(JSON.stringify({ level: 'warn', event: 'cooldown.cancel_notice_failed', err: (err as Error)?.message ?? String(err) }));
+          }
+        }
+        return { status: 200, cancelled: true };
       }
 
       case 'REVOKE_GRANTS_ON_SLEEP': {
@@ -1954,12 +2077,7 @@ export class MonBlockDaemon {
           requirePermanentToken: true,
         });
 
-        const authorizedByCooldown =
-          state.cooldown.startedAtMs !== null &&
-          evaluateEmergencyCooldown(
-            new Date(state.cooldown.startedAtMs).toISOString(),
-            trustedNow
-          ).unlocked;
+        const authorizedByCooldown = this.cooldownUnlockedFor(state, trustedNow, 'uninstall');
 
         if (!authorizedByPartner && !authorizedByCooldown) {
           return buildProblem(

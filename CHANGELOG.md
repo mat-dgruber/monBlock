@@ -6,7 +6,14 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Adicionado
+- **Troca de Ajudante.** Com a senha do Ajudante atual, a troca é imediata. Sem ela, uma espera de 72 h própria para troca (separada da espera para desinstalar) libera só o novo pareamento. O Ajudante anterior é avisado e os códigos dele param de valer.
+- Cancelar uma espera de 72 h pelo app (só você; o Ajudante é avisado e não tem veto).
+- `/sair` no bot: o Ajudante deixa de sê-lo com `/sair confirmar` em até 10 min. As regras continuam travadas.
+- Ritual antes de qualquer espera de 72 h: 3 passos explicativos e uma frase digitada (colar não funciona).
+
 ### Alterado
+- Avisos de espera no Telegram dizem o motivo (trocar de Ajudante ou desinstalar).
 - Logo da CCAT como ícone do app no macOS (`packaging/macos/monBlock.icns`, o Windows já usava `monblock.ico`) e no topo do README.
 
 ## [0.13.0] - 2026-12-09

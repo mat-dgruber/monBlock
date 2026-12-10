@@ -370,6 +370,10 @@
                     <label for="onboardingPartnerNameInput" class="ccat-field-label">Nome do Ajudante</label>
                     <input id="onboardingPartnerNameInput" type="text" class="ccat-input" placeholder="Ex: Ana Clara" />
                   </div>
+                  <div id="swapPasswordRow" hidden>
+                    <label for="onboardingCurrentPartnerPasswordInput" class="ccat-field-label">Senha do Ajudante atual</label>
+                    <input id="onboardingCurrentPartnerPasswordInput" type="password" class="ccat-input" autocomplete="off" spellcheck="false" placeholder="O Ajudante atual digita aqui" />
+                  </div>
                 </div>
                 <button type="button" id="onboardingLinkBtn" class="ccat-btn ccat-btn-primary">Gerar link de convite</button>
                 <p class="hint-text">Envie o link ao seu Ajudante. Ao abri-lo no Telegram, ele é vinculado sozinho, sem precisar descobrir o Chat ID.</p>
@@ -774,12 +778,32 @@
             </div>
           </details>
 
+          <div class="rule-form" id="activeCooldownCard" hidden>
+            <h3>Espera em andamento</h3>
+            <p role="status">Motivo: <strong id="cooldownPurposeDisplay">desinstalação</strong></p>
+            <p class="tabular-nums">Tempo restante: <strong id="cooldownTimerDisplay" class="tabular-nums" role="timer" aria-live="off">Não iniciada</strong></p>
+            <p id="swapReadyHint" role="status" hidden>Espera concluída: pareie o novo Ajudante.</p>
+            <button type="button" id="pairNewAfterSwapBtn" class="ccat-btn ccat-btn-primary" hidden>Parear novo Ajudante</button>
+            <button type="button" id="cancelCooldownBtn" class="ccat-btn">Cancelar espera</button>
+          </div>
+
           <details class="recovery-details">
-            <summary>Iniciar espera de emergência de 72 horas</summary>
+            <summary>Trocar Ajudante</summary>
             <div>
-              <p>O início da espera não desativa imediatamente nenhuma proteção.</p>
-              <p class="tabular-nums">Tempo restante: <strong id="cooldownTimerDisplay" class="tabular-nums">Não iniciada</strong></p>
-              <button type="button" id="startCooldownBtn" class="ccat-btn">Iniciar espera de 72 horas</button>
+              <p><strong>Com o Ajudante atual:</strong> ele digita a senha dele e a troca é imediata.</p>
+              <button type="button" id="swapNowBtn" class="ccat-btn">Trocar agora</button>
+              <p><strong>Sem o Ajudante:</strong> espera de 72 horas. Ele é avisado agora e a cada 24 horas.</p>
+              <button type="button" id="startSwapCooldownBtn" class="ccat-btn" data-cooldown-purpose="swap" aria-describedby="swapCooldownHint">Iniciar espera de troca</button>
+              <p class="ccat-field-hint" id="swapCooldownHint"></p>
+            </div>
+          </details>
+
+          <details class="recovery-details">
+            <summary>Iniciar espera para desinstalar</summary>
+            <div>
+              <p>O início da espera não desativa nenhuma proteção. Ao fim de 72 horas, só a desinstalação fica liberada.</p>
+              <button type="button" id="startCooldownBtn" class="ccat-btn" data-cooldown-purpose="uninstall" aria-describedby="uninstallCooldownHint">Iniciar espera para desinstalar</button>
+              <p class="ccat-field-hint" id="uninstallCooldownHint"></p>
             </div>
           </details>
 
@@ -848,6 +872,35 @@
       <p class="ccat-field-hint">Este aviso some sozinho em até meio minuto depois da aprovação.</p>
       <div class="profile-banner-actions">
         <button type="button" class="ccat-btn ccat-btn-primary" id="closeProfileStepsBtn" autofocus>Fechar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Ritual de início das esperas de 72 h (RN-SWAP-07): atrito contra impulso; quem impõe a espera é o serviço. -->
+  <dialog id="cooldownRitualDialog" aria-labelledby="ritual-title">
+    <div class="dialog-content">
+      <h2 id="ritual-title">Iniciar espera de 72 horas</h2>
+      <p id="ritualProgress" class="ccat-field-hint tabular-nums">Passo 1 de 3</p>
+      <div id="ritualStep1">
+        <h3>O que acontece</h3>
+        <p>A proteção continua inteira. A espera dura 72 horas, e o seu Ajudante é avisado agora e a cada 24 horas.</p>
+      </div>
+      <div id="ritualStep2" hidden>
+        <h3>O que fica liberado no fim</h3>
+        <p id="ritualUnlockText"></p>
+        <p>Nenhum bloqueio afrouxa por causa da espera.</p>
+      </div>
+      <div id="ritualStep3" hidden>
+        <h3>Confirmação</h3>
+        <p>Digite a frase abaixo (colar não funciona):</p>
+        <p><strong id="ritualPhrase"></strong></p>
+        <label for="ritualPhraseInput" class="ccat-field-label">Frase de confirmação</label>
+        <input id="ritualPhraseInput" type="text" class="ccat-input" autocomplete="off" spellcheck="false" aria-describedby="ritualPhraseStatus" />
+        <p id="ritualPhraseStatus" class="ccat-field-hint" role="status" aria-live="polite">A frase ainda não confere.</p>
+      </div>
+      <div class="profile-banner-actions">
+        <button type="button" class="ccat-btn" id="ritualCancelBtn">Cancelar</button>
+        <button type="button" class="ccat-btn ccat-btn-primary" id="ritualNextBtn">Continuar</button>
       </div>
     </div>
   </dialog>
@@ -922,7 +975,7 @@
         <p>O monBlock ajuda você a cumprir um compromisso pessoal, com um Ajudante (CCAT). Ele é feito para adultos e não substitui tratamento profissional.</p>
         <ul class="legal-bullet-list">
           <li><strong>Catraca:</strong> endurecer as regras é livre; afrouxar exige o Ajudante ou um código de emergência.</li>
-          <li><strong>Espera de 72 horas:</strong> desinstalar sem o Ajudante exige 72 horas, e ele é avisado.</li>
+          <li><strong>Espera de 72 horas:</strong> desinstalar ou trocar de Ajudante sem ele exige 72 horas, e ele é avisado.</li>
           <li><strong>Mudanças no sistema:</strong> o serviço roda com privilégio de administrador e altera o hosts, as políticas e o DNS dos navegadores.</li>
           <li><strong>Limites:</strong> um administrador do computador consegue desligar o monBlock. Use uma conta padrão no dia a dia.</li>
           <li><strong>Sem vigilância secreta:</strong> use só com o conhecimento de quem usa o computador.</li>
@@ -936,6 +989,7 @@
     </div>
   </dialog>
 
+  <script src="./cooldown-ritual.js"></script>
   <script src="./renderer-init.js"></script>
 </body>
 </html>

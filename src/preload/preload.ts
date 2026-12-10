@@ -38,7 +38,8 @@ export interface MonBlockPreloadApi {
     challengeCode: string;
     token: string;
   }) => Promise<unknown>;
-  triggerEmergencyCooldown: (payload?: { recoveryCode?: string }) => Promise<unknown>;
+  triggerEmergencyCooldown: (payload?: { purpose?: 'uninstall' | 'swap' }) => Promise<unknown>;
+  cancelEmergencyCooldown: () => Promise<unknown>;
   requestAuthorizedUninstall: (payload: {
     authMethod: 'PASSWORD' | 'PERMANENT_TOKEN' | 'COOLDOWN_72H' | 'HMAC_TOKEN' | 'RECOVERY_CODE';
     credential: string;
@@ -131,6 +132,9 @@ export function createMonBlockPreloadApi(ipcInvoker: IpcInvokeFn): MonBlockPrelo
     },
     triggerEmergencyCooldown(payload) {
       return ipcInvoker('monblock:trigger-emergency-cooldown', payload ?? {});
+    },
+    cancelEmergencyCooldown() {
+      return ipcInvoker('monblock:cancel-emergency-cooldown', {});
     },
     requestAuthorizedUninstall(payload) {
       return ipcInvoker('monblock:request-authorized-uninstall', payload);

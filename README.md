@@ -31,6 +31,7 @@
 - [Primeiros passos no app](#-primeiros-passos-no-app)
 - [Uso no dia a dia](#-uso-no-dia-a-dia)
 - [Guia do Ajudante (Telegram)](#-guia-do-ajudante-telegram)
+- [Trocar de Ajudante](#trocar-de-ajudante)
 - [Como pedir um desbloqueio](#-como-pedir-um-desbloqueio)
 - [Categorias](#-categorias)
 - [O que o monBlock protege (e o que não protege)](#-o-que-o-monblock-protege-e-o-que-não-protege)
@@ -222,7 +223,7 @@ A página de bloqueio tem uma respiração guiada e o botão para **pedir libera
   - arquivos de bloqueio alterados e restaurados;
   - arquivos de estado alterados por fora;
   - serviço parado (com o horário e se o computador estava ligado);
-  - início da espera de 72 h para desinstalar sem você, com lembrete a cada 24 h;
+  - início da espera de 72 h para desinstalar ou para trocar de Ajudante sem você, com lembrete a cada 24 h, e o aviso se a espera for cancelada;
   - desinstalação concluída.
 - **Os 5 códigos de emergência** (`REC-…`), uma única vez no pareamento. Guarde-os fora do celular da pessoa.
 
@@ -234,6 +235,7 @@ A página de bloqueio tem uma respiração guiada e o botão para **pedir libera
 | `/bloquear <site ou palavra>` | Acrescenta um bloqueio na hora |
 | `/liberar <site> [15m\|60m]` | Libera um site temporariamente (padrão 15 min) |
 | `/revogar <site>` | Cancela uma liberação ativa |
+| `/sair` | Deixar de ser o Ajudante (confirme com `/sair confirmar` em até 10 min). As regras da pessoa continuam travadas |
 | `/ajuda` | Lista os comandos |
 | `/senha <senha>` | Só no pareamento: define a senha mestra |
 
@@ -252,7 +254,16 @@ Do mais comum ao último recurso:
 1. **Pedido ao Ajudante (com internet).** Na página de bloqueio ou em **Solicitar desbloqueio ao Ajudante…**, escreva o motivo e escolha 15 min ou 1 hora. O Ajudante decide pelo Telegram e a liberação vale na hora.
 2. **Código de liberação offline** (`UNLOCK-15M-…`, `UNLOCK-60M-…`, `UNLOCK-PERMANENT-…`). O serviço já valida esses códigos (cada um vale uma vez, para o site do pedido), mas **nesta versão o app ainda não gera o desafio** que o Ajudante precisa para criá-los. Sem internet, use o código de emergência.
 3. **Código de emergência (`REC-…`).** Peça um ao Ajudante. Em **Ajudante e recuperação > Usar um código de recuperação**, informe o site e o código: libera aquele site por 1 hora, uma vez.
-4. **Espera de emergência de 72 horas.** Em **Ajudante e recuperação**, inicie a espera. Nada é liberado na hora, e o Ajudante é avisado. Ao fim das 72 h, a desinstalação fica liberada sem a senha do Ajudante.
+4. **Espera para desinstalar (72 horas).** Em **Ajudante e recuperação > Iniciar espera para desinstalar**, confirme os 3 passos e digite a frase pedida. Nada é liberado na hora, e o Ajudante é avisado. Ao fim das 72 h, só a desinstalação fica liberada sem a senha do Ajudante. Você pode cancelar a espera a qualquer momento; o Ajudante não pode.
+
+### Trocar de Ajudante
+
+Em **Ajudante e recuperação > Trocar Ajudante**:
+
+- **Com o Ajudante atual:** clique em **Trocar agora**. O Ajudante atual digita a senha dele e você convida o novo; a troca é imediata.
+- **Sem o Ajudante atual:** clique em **Iniciar espera de troca** e passe pelo mesmo ritual. Ele é avisado agora e a cada 24 h. Ao fim das 72 h, use **Parear novo Ajudante**. A desinstalação continua bloqueada.
+- O Ajudante anterior recebe um aviso de que deixou de ser o Ajudante, e os códigos de emergência dele param de valer.
+- Se o Ajudante enviar `/sair` ao bot, o app avisa e pede um novo pareamento. As regras continuam travadas até lá.
 
 O menu **Inserir código de liberação…** abre a tela **Ajudante e recuperação**.
 

@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PREDEFINED_CATEGORIES } from '../../src/domain/categories.js';
 import {
   buildTrayMenuTemplate,
+  cooldownTriggerCommand,
   trayTitleFor,
   createSecureWindowOptions,
   handleWindowCloseEvent,
@@ -193,6 +194,7 @@ describe('MOD-04: Ponte Segura Preload (src/preload/preload.ts)', () => {
         'addKeywords',
         'appVersion',
         'removeAllowlistDomain',
+        'cancelEmergencyCooldown',
         'cancelPairing',
         'checkPairingStatus',
         'checkUpdates',
@@ -240,6 +242,12 @@ describe('MOD-04: Ponte Segura Preload (src/preload/preload.ts)', () => {
 
     await api.triggerEmergencyCooldown();
     expect(invokeMock).toHaveBeenCalledWith('monblock:trigger-emergency-cooldown', {});
+
+    await api.triggerEmergencyCooldown({ purpose: 'swap' });
+    expect(invokeMock).toHaveBeenCalledWith('monblock:trigger-emergency-cooldown', { purpose: 'swap' });
+
+    await api.cancelEmergencyCooldown();
+    expect(invokeMock).toHaveBeenCalledWith('monblock:cancel-emergency-cooldown', {});
 
     await api.requestAuthorizedUninstall({
       authMethod: 'PASSWORD',
@@ -610,5 +618,14 @@ describe('trayTitleFor', () => {
     expect(trayTitleFor({ browserProfileInstalled: false })).toBe(' !');
     expect(trayTitleFor({ browserProfileInstalled: true })).toBe('');
     expect(trayTitleFor({ browserProfileInstalled: null })).toBe('');
+  });
+});
+
+describe('Espera de 72 h: comando montado pelo main', () => {
+  it('repassa o motivo como veio, para o serviço recusar o inválido (sem virar desinstalação)', () => {
+    expect(cooldownTriggerCommand({ purpose: 'swap' })).toEqual({ type: 'TRIGGER_EMERGENCY_COOLDOWN', purpose: 'swap' });
+    expect(cooldownTriggerCommand({ purpose: 'Swap' })).toEqual({ type: 'TRIGGER_EMERGENCY_COOLDOWN', purpose: 'Swap' });
+    expect(cooldownTriggerCommand({})).toEqual({ type: 'TRIGGER_EMERGENCY_COOLDOWN' });
+    expect(cooldownTriggerCommand(undefined)).toEqual({ type: 'TRIGGER_EMERGENCY_COOLDOWN' });
   });
 });

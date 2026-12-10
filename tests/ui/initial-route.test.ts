@@ -87,7 +87,8 @@ describe('onboarding acessível e honesto (F2)', () => {
     expect(html).not.toContain('dialogUnblockReasonInput');
     expect(html).toMatch(/id="closePartnerDialogBtn" autofocus/);
     expect(html).toMatch(/id="closeProfileStepsBtn" autofocus/);
-    expect(css).toContain('dialog#profileStepsDialog {');
+    expect(css).toMatch(/dialog#profileStepsDialog[,\s{]/);
+    expect(css).toMatch(/dialog#cooldownRitualDialog \{/);
   });
 });
 
@@ -176,7 +177,7 @@ describe('T0b: pareamento por link na interface', () => {
     const js = fs.readFileSync(rendererPath, 'utf8');
     expect(html).toContain('id="onboardingLinkBtn"');
     expect(html).toContain('id="copyPairingLinkBtn"');
-    expect(js).toContain('bridge.initiatePairingLink({ partnerName })');
+    expect(js).toContain('bridge.initiatePairingLink({ partnerName, ...takeSwapPassword() })');
     expect(js).toContain('function startPairingPoll()');
     // o Chat ID continua disponível, mas como alternativa
     expect(html).toMatch(/<details>\s*<summary>Prefiro informar o Chat ID/);

@@ -62,7 +62,9 @@
 ### 4.2. Comandos IPC do Guardião (`monblockd.sock`)
 *   **`PARTNER_VERIFY_TOKEN`**: Recebe `{ challengeCode, token }`, invoca `verifyChallengeToken()` e retorna `{ valid: boolean, duration?: '15m' | '60m' | 'permanent' }` (ou erro `403 Forbidden` se inválido/replay).
 *   **`PARTNER_MUTATE_RULES`**: Recebe `{ nextState, partnerTokenOrPassword }`, valida `canMutateProtectionRule()` e retorna `200 OK` ou `403 Forbidden` (`RFC 9457 Problem Details`) com `detail: result.reason`.
-*   **`PARTNER_START_COOLDOWN`**: Inicia o Time-Lock de 72 horas e retorna `{ unlocked: false, remainingHours: 72 }`.
+*   **`TRIGGER_EMERGENCY_COOLDOWN`**: Recebe `{ purpose?: 'uninstall' | 'swap' }` (ausente = `uninstall`), inicia o Time-Lock de 72 horas e retorna `{ unlocked, remainingHours, startedAtMs, purpose }`. Erros: `400` motivo inválido ou `swap` sem Ajudante; `409` já existe espera de outro motivo.
+*   **`CANCEL_EMERGENCY_COOLDOWN`**: Sem payload nem credencial. Zera `cooldown` (`{ startedAtMs: null, purpose: null }`), avisa o Ajudante e retorna `{ cancelled: boolean }`.
+*   Ponte do app: `triggerEmergencyCooldown({ purpose })` e `cancelEmergencyCooldown()` no preload; o renderer carrega `cooldown-ritual.js` (`globalThis.monblockRitual`) antes de `renderer-init.js`.
 
 ---
 
